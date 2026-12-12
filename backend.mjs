@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { groupCli, readThread } from "./cli.mjs";
+import { check, extract, normalize, project, rank } from "./engine.mjs";
+
+const errors = new Set([
+  "invalid",
+  "conflict",
+  "duplicate",
+  "capacity",
+  "full",
+  "edited",
+  "cli",
+  "thread",
+]);
+
+function validateScope(scope) {
+  check(
+    typeof scope === "string" &&
+      /^(?:global|(?:project|agent):[^\u0000-\u001f]{1,120}|group:[a-f0-9-]{36})$/iu.test(scope),
+  );
+}
+
+function edit(items, { action, id, entries, ...input }, now) {
+  if (action === "add") {
+    check(Array.isArray(entries) && entries.length > 0 && entries.length <= 50);
+    check(items.length + entries.length <= 500, "capacity");
+    for (const entry of entries) {
+      const seq = Number.isSafeInteger(entry.seq) && entry.seq > 0 ? entry.seq : 0;
+      const source = typeof entry.source === "string" ? entry.source.slice(0, 256) : "";
+      items.push({
+        ...normalize(entry),
+        id: randomUUID(),
+        seq,
+        source,
+        helpful: 0,
+        harmful: 0,
+        updated: now,
+        pinned: false,
+        archived: false,
+      });
+    }
+  } else {
+    const item = items.find((entry) => entry.id === id);
+    check(item);
+    if (action === "edit") Object.assign(item, normalize(input));
+    else if (action === "helpful" || action === "harmful") item[action]++;
+    else if (action === "pinned" || action === "archived") item[action] = !item[action];
+    else if (action === "delete") items.splice(items.indexOf(item), 1);
+    else check(false);
+    item.updated = now;
+  }
+  check(new Set(items.map((item) => item.text.toLowerCase())).size === items.length, "duplicate");
+}
+
+export function activate(ctx) {
+  const database = new DatabaseSync(join(ctx.dataDir, "memory.sqlite"));
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS snapshots (
+      scope TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
+      updated INTEGER NOT NULL, action TEXT NOT NULL, items TEXT NOT NULL,
+      PRIMARY KEY(scope, version)
+    );
+    CREATE VIEW IF NOT EXISTS latest AS
+      SELECT * FROM snapshots WHERE (scope, version) IN
+      (SELECT scope, max(version) FROM snapshots GROUP BY scope);
+  `);
+  const current = database.prepare(
+    "SELECT version, items FROM snapshots WHERE scope = ? ORDER BY version DESC LIMIT 1",
+  );
+  const snapshot = database.prepare("SELECT items FROM snapshots WHERE scope = ? AND version = ?");
+  const save = database.prepare("INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?)");
+  const prune = database.prepare("DELETE FROM snapshots WHERE scope = ? AND version <= ?");
+  const history =
+    database.prepare(`SELECT version, updated, action, json_array_length(items) AS count
+    FROM snapshots WHERE scope = ? ORDER BY version DESC`);
+
+  function read(scope, expected) {
+    validateScope(scope);
+    const row = current.get(scope);
+    const version = row?.version ?? 0;
+    check(expected === undefined || expected === version, "conflict");
+    return { version, items: row ? JSON.parse(row.items) : [] };
+  }
+
+  function register(method, operation) {
+    ctx.handle(method, async (params) => {
+      try {
+        return { value: await operation(params ?? {}) };
+      } catch (error) {
+        return { error: errors.has(error.message) ? error.message : "failed" };
+      }
+    });
+  }
+
+  register("scopes", () =>
+    database.prepare("SELECT scope, title FROM latest ORDER BY updated DESC").all(),
+  );
+  register("read", ({ scope, lastSeq = 0 }) => {
+    const { version, items } = read(scope);
+    return { version, items: rank(items, lastSeq) };
+  });
+  register("change", (params) => {
+    const { scope, version, title, action, restore } = params;
+    check(
+      Number.isSafeInteger(version) &&
+        version >= 0 &&
+        typeof title === "string" &&
+        title.trim() &&
+        title.length <= 500,
+    );
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const now = Date.now();
+      let { items } = read(scope, version);
+      if (action === "create") {
+        check(version === 0 && /^(?:project|agent):/u.test(scope), "conflict");
+      } else if (action === "restore") {
+        const row = snapshot.get(scope, restore);
+        check(row && restore < version, "conflict");
+        items = JSON.parse(row.items);
+      } else {
+        edit(items, params, now);
+      }
+      const next = version + 1;
+      if (!version) save.run(scope, 0, title, now, "initial", "[]");
+      save.run(scope, next, title, now, action, JSON.stringify(items));
+      prune.run(scope, next - 50);
+      database.exec("COMMIT");
+      return { version: next };
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  });
+  register("history", ({ scope, version }) => {
+    validateScope(scope);
+    if (version === undefined) return history.all(scope);
+    const row = snapshot.get(scope, version);
+    check(row, "conflict");
+    return JSON.parse(row.items);
+  });
+  register("search", ({ query }) => {
+    check(typeof query === "string" && query.trim() && query.length <= 200);
+    const terms = query.trim().toLowerCase().split(/\s+/u);
+    const results = [];
+    for (const { scope, title, items } of database
+      .prepare("SELECT scope, title, items FROM latest ORDER BY updated DESC")
+      .iterate()) {
+      for (const item of JSON.parse(items)) {
+        const text = `${title} ${item.text}`.toLowerCase();
+        if (!item.archived && terms.every((term) => text.includes(term)))
+          results.push({ scope, title, ...item });
+        if (results.length === 100) return results;
+      }
+    }
+    return results;
+  });
+  register("review", async ({ scope, thread, messages }) => {
+    const { items } = read(scope);
+    const group = scope.startsWith("group:");
+    if (thread !== undefined) {
+      check(!group, "thread");
+      messages = await readThread(ctx.dataDir, thread);
+    }
+    check(Array.isArray(messages));
+    if (thread === undefined) check(messages.length <= 50);
+    if (group) check(messages.every((message) => `group:${message.roomId}` === scope));
+    return extract(messages, items).map((entry) => ({ ...entry, source: thread || "" }));
+  });
+  register("preview", (params) => {
+    const { scope, version } = params;
+    check(Number.isSafeInteger(version));
+    return project({ ...params, items: read(scope, version).items });
+  });
+  register("group", (params) => groupCli(ctx.dataDir, params));
+  return () => database.close();
+}

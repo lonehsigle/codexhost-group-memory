@@ -1,0 +1,135 @@
+import { createHash } from "node:crypto";
+
+const weights = { rule: 4, correction: 3.6, decision: 3, error: 2.8, pattern: 2.4, state: 1.8 };
+const kinds = {
+  规则: "rule",
+  纠错: "correction",
+  决策: "decision",
+  错误: "error",
+  经验: "pattern",
+  状态: "state",
+};
+const labels = Object.fromEntries(Object.entries(kinds).map(([label, kind]) => [kind, label]));
+const digest = (text) => createHash("sha256").update(text).digest("hex");
+const marker = "<!-- group-memory:";
+const ending = `${marker}end -->`;
+
+export function check(condition, code = "invalid") {
+  if (!condition) throw new Error(code);
+}
+
+export function normalize({ kind, text }) {
+  check(typeof text === "string" && typeof kind === "string" && Object.hasOwn(weights, kind));
+  const summary = text.replace(/\s+/gu, " ").trim();
+  check(summary.length > 0 && summary.length <= 500 && !summary.includes(marker));
+  check(!/[\u0000-\u001f]/u.test(summary));
+  return { kind, text: summary };
+}
+
+export function rank(items, lastSeq, now = Date.now()) {
+  return items
+    .map((item) => {
+      const { kind, helpful, harmful, pinned, updated, seq } = item;
+      const age = Math.max(0, now - updated) / 86_400_000;
+      const elapsed = seq ? Math.max(0, lastSeq - seq) : 0;
+      const periods = kind === "rule" ? 0 : kind === "state" ? age / 3 + elapsed / 40 : age / 30;
+      const weight = weights[kind] + 1.6 * Math.log1p(helpful) - 2.8 * harmful;
+      const flagged = !pinned && harmful >= 2 && harmful > helpful;
+      const score = pinned ? 1000 + Math.max(0, weight) : Math.max(0.05, weight) * 0.5 ** periods;
+      const salience = flagged || item.archived ? 0 : Math.round(score * 100) / 100;
+      return { ...item, salience, active: salience >= 0.45 };
+    })
+    .sort((left, right) => right.salience - left.salience || right.updated - left.updated);
+}
+
+export function extract(messages, items) {
+  const seen = new Set(items.map((item) => item.text.toLowerCase()));
+  const results = [];
+  for (const message of [...messages].sort((left, right) => right.seq - left.seq)) {
+    if (message.senderType !== "agent" && message.senderType !== "user") continue;
+    if (
+      (message.channel ?? "public") !== "public" ||
+      typeof message.content !== "string" ||
+      message.content.startsWith("[Memory review]")
+    )
+      continue;
+    let fence = "";
+    for (const line of message.content.split(/\r?\n/u)) {
+      const opener = line.match(/^\s*(`{3,}|~{3,})(.*)$/u);
+      if (opener) {
+        if (!fence) fence = opener[1];
+        else if (opener[1].startsWith(fence) && !opener[2].trim()) fence = "";
+        continue;
+      }
+      if (fence || /^(?: {4}|\t)/u.test(line)) continue;
+      const match = line
+        .trim()
+        .match(
+          /^(?:[-*+]\s+|\d+[.)]\s*)?(?:\*\*)?[【\[]?(规则|纠错|决策|错误|经验|状态|rule|correction|decision|error|pattern|state)(?:[】\]]\s*[:：]?|(?:\*\*)?[:：])(?:\*\*)?\s*(.+)$/iu,
+        );
+      if (!match) continue;
+      const text = match[2].replace(/\s+/gu, " ").trim();
+      if (
+        !text ||
+        text.length > 500 ||
+        text.includes(marker) ||
+        /[\u0000-\u001f]/u.test(text) ||
+        seen.has(text.toLowerCase())
+      )
+        continue;
+      seen.add(text.toLowerCase());
+      results.push({ kind: kinds[match[1]] ?? match[1].toLowerCase(), text, seq: message.seq });
+      if (results.length === 50) return results;
+    }
+  }
+  return results;
+}
+
+function splitNotes(content, scope) {
+  const start = content.indexOf(marker);
+  if (start === -1) return { before: content, after: "" };
+  const end = content.indexOf(ending);
+  const header = content.slice(start).match(/^<!-- group-memory:v1:([0-2]):([a-f0-9]{64}) -->\n/u);
+  check(header && end > start && content.indexOf(marker, start + 1) === end, "edited");
+  const body = content.slice(start + header[0].length, end);
+  const after = content.slice(end + ending.length);
+  const gap = Number(header[1]);
+  check(!after.includes(marker) && digest(scope + body) === header[2], "edited");
+  const before = content.slice(0, start);
+  return {
+    before: gap && before.endsWith("\n".repeat(gap)) ? before.slice(0, -gap) : before,
+    after,
+  };
+}
+
+export function project({ scope, items, lastSeq, content, limit, chinese, remove }) {
+  check(scope.startsWith("group:") && typeof content === "string");
+  check(Number.isInteger(limit) && limit >= 1024 && limit <= 262144);
+  const { before, after } = splitNotes(content, scope);
+  const gap = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  const wrap = (body) =>
+    `${gap}${marker}v1:${gap.length}:${digest(scope + body)} -->\n${body}${ending}`;
+  const candidates = rank(items, lastSeq).filter((item) => item.active);
+  const lines = [];
+  let bytes = Buffer.byteLength(before + wrap("") + after);
+  if (!remove) {
+    for (const item of candidates) {
+      const line = `- [${chinese ? labels[item.kind] : item.kind}] ${item.text}\n`;
+      const size = Buffer.byteLength(line);
+      if (bytes + size > limit) continue;
+      bytes += size;
+      lines.push(line);
+    }
+    check(lines.length || !candidates.length, "full");
+  }
+  const document = before + (lines.length ? wrap(lines.join("")) : "") + after;
+  const next = document.trim() ? document : "";
+  check(Buffer.byteLength(next) <= limit, "full");
+  return {
+    next,
+    shown: lines.length,
+    total: candidates.length,
+    bytes: Buffer.byteLength(next),
+    changed: next !== content,
+  };
+}

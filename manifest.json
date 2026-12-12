@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 2,
+  "id": "group-memory",
+  "name": { "en": "Memory Library", "zh-CN": "增强记忆库" },
+  "version": "1.0.0",
+  "author": "lonehsigle",
+  "repository": "https://github.com/lonehsigle/codexhost-group-memory",
+  "description": {
+    "en": "Review lessons from conversations and publish selected memories to group chat.",
+    "zh-CN": "从会话中提炼经验，跨项目检索记忆，将确认过的内容同步到群聊。"
+  },
+  "details": {
+    "en": "Stores versioned memories on this Host. Group reviews use public messages only. Asking a member to reflect posts a public request and can use model credits. Regular chats are never modified.",
+    "zh-CN": "记忆和历史版本保存在当前 Host。群聊提炼只使用公开消息。邀请成员复盘会发送公开消息，可能消耗模型额度。不会改写普通会话。"
+  },
+  "categories": ["workflow", "tools"],
+  "page": {
+    "apiVersion": 1,
+    "entry": "page.mjs",
+    "style": "style.css",
+    "title": { "en": "Memory Library", "zh-CN": "增强记忆库" }
+  },
+  "backend": { "apiVersion": 1, "entry": "backend.mjs" }
+}

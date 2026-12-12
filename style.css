@@ -1,0 +1,271 @@
+.ml-app {
+  --ml-tint: color-mix(in srgb, var(--cx-page-text) 5%, var(--cx-page-bg));
+  --ml-selected: color-mix(in srgb, var(--cx-page-accent) 12%, var(--cx-page-bg));
+  --ml-muted: color-mix(in srgb, var(--cx-page-text-muted) 70%, var(--cx-page-text));
+  container: memory / inline-size;
+  color: var(--cx-page-text);
+  background: var(--cx-page-bg);
+  font:
+    14px/1.55 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.ml-app * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.ml-view {
+  display: grid;
+  grid-template-columns: minmax(196px, 24%) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.ml-nav,
+.ml-main,
+.ml-scopes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ml-main {
+  max-width: 840px;
+  padding: 4px 0 24px;
+}
+
+.ml-nav {
+  padding: 12px;
+  background: var(--ml-tint);
+  border-radius: var(--cx-page-radius);
+}
+
+.ml-app :is(h2, h3, p, pre) {
+  margin: 0;
+  text-align: start;
+}
+
+.ml-app h2 {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.ml-app h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ml-nav h3,
+.ml-app .ml-muted,
+.ml-status {
+  color: var(--ml-muted);
+  font-size: 12.5px;
+}
+
+.ml-status {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--ml-selected);
+  border-radius: var(--cx-page-radius);
+  color: var(--cx-page-text);
+}
+
+.ml-status:empty {
+  display: none;
+}
+
+.ml-app .ml-error,
+.ml-app .ml-danger {
+  color: var(--cx-page-danger);
+  background: var(--cx-page-bg);
+}
+
+.ml-row,
+.ml-search,
+.ml-candidate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ml-row {
+  flex-wrap: wrap;
+}
+
+.ml-app button,
+.ml-app .ml-field {
+  min-height: 34px;
+  padding: 6px 10px;
+  max-width: 100%;
+  background: var(--cx-page-bg);
+  color: inherit;
+  border: 1px solid var(--cx-page-border);
+  border-radius: var(--cx-page-radius);
+  font: inherit;
+}
+
+.ml-app button {
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.4;
+  touch-action: manipulation;
+}
+
+.ml-app .ml-field {
+  width: 100%;
+}
+
+.ml-search button {
+  flex: none;
+}
+
+.ml-app textarea {
+  min-height: 132px;
+  resize: vertical;
+}
+
+.ml-app .ml-field::placeholder {
+  color: var(--ml-muted);
+}
+
+.ml-app :focus-visible {
+  outline: 2px solid var(--cx-page-accent);
+  outline-offset: 2px;
+}
+
+.ml-app .ml-primary {
+  font-weight: 600;
+  border-color: var(--cx-page-accent);
+  background: var(--ml-selected);
+}
+
+.ml-scopes {
+  gap: 3px;
+  max-height: 42vh;
+  overflow: auto;
+  padding: 4px;
+  margin: -4px;
+}
+
+.ml-app .ml-scopes button,
+.ml-app .ml-item button,
+.ml-app .ml-quiet,
+.ml-app button[aria-pressed] {
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+}
+
+.ml-app .ml-scopes button {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ml-app button[aria-pressed="true"],
+.ml-app button[aria-current="page"],
+.ml-app .ml-highlight {
+  background: var(--ml-selected);
+  font-weight: 600;
+}
+
+.ml-app button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cx-page-accent) 17%, var(--cx-page-bg));
+}
+
+.ml-app button:active:not(:disabled) {
+  border-color: var(--cx-page-accent);
+}
+
+.ml-app button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.ml-app .ml-item,
+.ml-candidate {
+  border-top: 1px solid var(--cx-page-border);
+  padding: 12px 0 0;
+}
+
+.ml-item > p + p {
+  margin: 4px 0 8px;
+  max-width: 74ch;
+  white-space: pre-wrap;
+}
+
+.ml-app .ml-item button,
+.ml-app .ml-quiet {
+  color: var(--ml-muted);
+  font-size: 12.5px;
+  padding: 4px 7px;
+  min-height: 30px;
+}
+
+.ml-candidate {
+  cursor: pointer;
+  min-height: 44px;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ml-candidate input {
+  flex: none;
+  accent-color: var(--cx-page-accent);
+}
+
+.ml-app .ml-version {
+  text-align: start;
+}
+
+.ml-app .ml-preview {
+  padding: 14px;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 50vh;
+  border-radius: var(--cx-page-radius);
+  background: var(--ml-tint);
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+  font-variant-ligatures: none;
+}
+
+@container memory (max-width: 660px) {
+  .ml-view {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .ml-nav {
+    gap: 8px;
+  }
+  .ml-scopes {
+    flex-direction: row;
+    flex-wrap: wrap;
+    max-height: 150px;
+  }
+  .ml-scopes button {
+    max-width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .ml-app button,
+  .ml-app .ml-item button,
+  .ml-app .ml-quiet,
+  .ml-app .ml-field {
+    min-height: 44px;
+  }
+  .ml-app .ml-field {
+    font-size: 16px;
+  }
+}
