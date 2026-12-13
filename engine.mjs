@@ -8,6 +8,7 @@ const kinds = {
   错误: "error",
   经验: "pattern",
   状态: "state",
+  建议: "suggestion",
 };
 const labels = Object.fromEntries(Object.entries(kinds).map(([label, kind]) => [kind, label]));
 const digest = (text) => createHash("sha256").update(text).digest("hex");
@@ -42,8 +43,8 @@ export function rank(items, lastSeq, now = Date.now()) {
     .sort((left, right) => right.salience - left.salience || right.updated - left.updated);
 }
 
-export function extract(messages, items) {
-  const seen = new Set(items.map((item) => item.text.toLowerCase()));
+export function extract(messages, items, occurrences = false) {
+  const seen = new Set(occurrences ? [] : items.map((item) => item.text.toLowerCase()));
   const results = [];
   for (const message of [...messages].sort((left, right) => right.seq - left.seq)) {
     if (message.senderType !== "agent" && message.senderType !== "user") continue;
@@ -65,20 +66,23 @@ export function extract(messages, items) {
       const match = line
         .trim()
         .match(
-          /^(?:[-*+]\s+|\d+[.)]\s*)?(?:\*\*)?[【\[]?(规则|纠错|决策|错误|经验|状态|rule|correction|decision|error|pattern|state)(?:[】\]]\s*[:：]?|(?:\*\*)?[:：])(?:\*\*)?\s*(.+)$/iu,
+          /^(?:[-*+]\s+|\d+[.)]\s*)?(?:\*\*)?[【\[]?(规则|纠错|决策|错误|经验|状态|建议|rule|correction|decision|error|pattern|state|suggestion)(?:[】\]]\s*[:：]?|(?:\*\*)?[:：])(?:\*\*)?\s*(.+)$/iu,
         );
       if (!match) continue;
       const text = match[2].replace(/\s+/gu, " ").trim();
+      const kind = kinds[match[1]] ?? match[1].toLowerCase();
+      if (!occurrences && kind === "suggestion") continue;
+      const key = occurrences ? `${message.seq}:${kind}:${text.toLowerCase()}` : text.toLowerCase();
       if (
         !text ||
         text.length > 500 ||
         text.includes(marker) ||
         /[\u0000-\u001f]/u.test(text) ||
-        seen.has(text.toLowerCase())
+        seen.has(key)
       )
         continue;
-      seen.add(text.toLowerCase());
-      results.push({ kind: kinds[match[1]] ?? match[1].toLowerCase(), text, seq: message.seq });
+      seen.add(key);
+      results.push({ kind, text, seq: message.seq });
       if (results.length === 50) return results;
     }
   }

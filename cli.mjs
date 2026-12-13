@@ -53,10 +53,15 @@ function run(dataDir, args, input = "") {
   });
 }
 
-export async function readThread(dataDir, raw) {
+export function threadId(raw) {
   check(typeof raw === "string", "thread");
   const id = raw.trim().replace(/^(?:codex:\/\/threads\/|thread:\/\/)/u, "");
   check(/^[\w][\w.:-]{0,255}$/u.test(id) && !id.startsWith("web-remote:"), "thread");
+  return id;
+}
+
+export async function readThread(dataDir, raw) {
+  const id = threadId(raw);
   const result = await run(dataDir, ["thread", "read", id, "--view", "messages"]);
   check(result.threadId === id && Array.isArray(result.turns), "cli");
   return result.turns.flatMap((turn) =>

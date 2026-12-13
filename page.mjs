@@ -1,4 +1,5 @@
 import { createGroups } from "./groups.mjs";
+import { parseLearnings } from "./learning-import.mjs";
 import { translate } from "./locale.mjs";
 
 function element(tag, className, ...children) {
@@ -216,6 +217,10 @@ export function mount(root, api) {
       version: current.version,
       ...patch,
     });
+    if (patch.action === "promote") {
+      archived = false;
+      filterKind = filterText = "";
+    }
     await open(selected);
     return isGroup() ? "changed" : "saved";
   }
@@ -276,6 +281,7 @@ export function mount(root, api) {
     if (item.seq && (item.source || isGroup())) meta.push(`#${item.seq}`);
     if (!item.active && !item.archived) meta.push(text("inactive"));
     const controls = row();
+    if (item.hasLearnings) controls.append(action("evidence", () => inbox(false, item.id)));
     if (!archived) {
       for (const key of ["helpful", "harmful"])
         controls.append(button(`${text(key)} ${item[key]}`, update(key)));
@@ -314,6 +320,7 @@ export function mount(root, api) {
     const title = element("h2", "", name(room));
     const tools = row(action("add", () => editor(), "ml-primary"));
     if (!isGroup() || room.roomId) tools.append(action("review", review));
+    tools.append(action("inbox", inbox));
     if (room.roomId) tools.append(action("publish", () => preview(false)));
     tools.append(action("history", history));
     main.replaceChildren(
@@ -383,14 +390,140 @@ export function mount(root, api) {
     return element("div", "ml-filter", kind, query, summary);
   }
 
-  function review() {
+  const inboxBack = () => action("back", inbox);
+  const sourceLabel = (entry) => entry.seq ? `${entry.source} #${entry.seq}` : entry.source;
+
+  async function inbox(done = false, memoryId) {
+    const topics = await invoke("learnings", { scope: selected });
+    onList = false;
+    if (memoryId) {
+      const linked = topics.find((group) => group.events.some((event) => event.memoryId === memoryId));
+      if (!linked) throw new Error("conflict");
+      return learningDetail(linked);
+    }
+    const tools = row(action("record", learningForm, "ml-primary"), action("paste", pasteForm));
+    if (!isGroup() || library().roomId) tools.append(action("fromChat", () => review(true)));
+    const tabs = row();
+    main.replaceChildren(
+      row(back(), heading(`${name(library())} · ${text("inbox")}`)),
+      hint(text("inboxHint")),
+      tools,
+      tabs,
+    );
+    for (const flag of [false, true]) {
+      const matches = topics.filter((group) => (group.events[0].status !== "pending") === flag);
+      const label = `${text(flag ? "reviewed" : "pending")} ${matches.length}`;
+      const tab = button(label, () => inbox(flag));
+      tab.setAttribute("aria-pressed", String(flag === done));
+      tabs.append(tab);
+      if (flag !== done) continue;
+      if (!matches.length) main.append(hint(text(done ? "noReviewed" : "noPending")));
+      for (const group of matches) {
+        const latest = group.events[0];
+        main.append(
+          element(
+            "article", "ml-item",
+            hint([text(group.kind), group.pattern, `${text("sources")} ${group.events.length}`,
+              text(latest.status)].filter(Boolean).join(" · ")),
+            element("p", "", latest.text),
+            row(action(done ? "evidence" : "decide", () => learningDetail(group)), hint(sourceLabel(latest))),
+          ),
+        );
+      }
+    }
+  }
+
+  async function record(entries) {
+    const { added } = await invoke("record", { scope: selected, entries });
+    await inbox();
+    return added ? "recorded" : "alreadyRecorded";
+  }
+
+  function learningForm() {
+    const kind = choice(
+      ["correction", "error", "suggestion", "pattern"].map((key) => [key, text(key)]),
+      "correction",
+      text("kind"),
+    );
+    const source = field(text("source"), 256);
+    const pattern = field(text("patternKey"), 100);
+    const summary = field(text("summary"), 500, "", true);
+    const save = () => record([
+      { kind: kind.value, source: source.value, pattern: pattern.value, text: summary.value },
+    ]);
+    main.replaceChildren(
+      row(inboxBack(), heading(`${name(library())} · ${text("record")}`)),
+      hint(text("sourceHint")), kind, source, pattern, summary,
+      row(action("enqueue", save, "ml-primary")),
+    );
+    source.focus();
+  }
+
+  function pasteForm() {
+    const input = field(text("paste"), 65537, "", true);
+    main.replaceChildren(
+      row(inboxBack(), heading(`${name(library())} · ${text("paste")}`)),
+      hint(text("pasteHint")), input,
+      row(action("parse", () => candidates(parseLearnings(input.value), true), "ml-primary")),
+    );
+    input.focus();
+  }
+
+  function learningDetail({ kind, pattern, events }) {
+    const latest = events[0];
+    const pending = events.filter((event) => event.status === "pending");
+    const memoryId = events.find((event) => event.memoryId)?.memoryId;
+    const memory = current.items.find((item) => item.id === memoryId && !item.archived);
+    const date = (time) => new Date(time).toLocaleString(chinese ? "zh-CN" : "en");
+    main.replaceChildren(
+      row(action("back", () => inbox(!pending.length)), heading(`${name(library())} · ${text(kind)}`)),
+      hint([pattern, `${text("sources")} ${events.length}`, `${text("pending")} ${pending.length}`]
+        .filter(Boolean).join(" · ")),
+    );
+    for (const entry of events) {
+      const article = element(
+        "article", "ml-item",
+        hint(`${sourceLabel(entry)} · ${date(entry.created)} · ${text(entry.status)}`),
+        element("p", "", entry.text),
+      );
+      if (entry.reviewed)
+        article.append(hint([date(entry.reviewed), entry.version && `v${entry.version}`, entry.note]
+          .filter(Boolean).join(" · ")));
+      main.append(article);
+    }
+    if (memory) main.append(row(action("open", () => open(selected, memory.id)), memory.text));
+    if (!pending.length) return;
+    const type = choice(
+      kinds.map((key) => [key, text(key)]),
+      memory?.kind ?? (kind === "suggestion" ? "pattern" : kind),
+      text("kind"),
+    );
+    const conclusion = field(text("conclusion"), 500, memory?.text, true);
+    const note = field(text("note"), 300);
+    const promote = () => change({
+      action: "promote", id: latest.id, kind: type.value, text: conclusion.value,
+      note: note.value, replace: memory?.id,
+    });
+    const ignore = async () => {
+      await invoke("ignore", { scope: selected, id: latest.id, note: note.value });
+      await inbox();
+      return "ignored";
+    };
+    main.append(
+      heading(text("decide")), hint(text("decisionHint")), type, conclusion, note,
+      row(action(memory ? "revise" : "promote", promote, "ml-primary"), action("ignore", ignore)),
+    );
+  }
+
+  function review(occurrences = false) {
     const room = library();
     const thread = field(text("thread"), 256);
     onList = false;
     main.replaceChildren(
-      row(back(), heading(`${name(room)} · ${text("review")}`)),
+      row(occurrences ? inboxBack() : back(), heading(`${name(room)} · ${text(occurrences ? "fromChat" : "review")}`)),
       hint(text(isGroup() ? "localReview" : "threadHint")),
     );
+    if (occurrences) main.append(hint(text("occurrencesHint")));
     if (!isGroup()) main.append(thread);
     main.append(
       row(
@@ -399,16 +532,16 @@ export function mount(root, api) {
           async () => {
             if (!isGroup() && !thread.value.trim()) throw new Error("thread");
             const entries = isGroup()
-              ? await groups.review(room)
-              : await invoke("review", { scope: selected, thread: thread.value.trim() });
+              ? await groups.review(room, occurrences)
+              : await invoke("review", { scope: selected, thread: thread.value.trim(), occurrences });
             if (!entries.length) return "none";
-            candidates(entries);
+            candidates(entries, occurrences);
           },
           "ml-primary",
         ),
       ),
     );
-    if (room.members?.length) {
+    if (!occurrences && room.members?.length) {
       const people = room.members.map((member) => [
         member.memberId,
         `${member.displayName} (@${member.handle})`,
@@ -428,21 +561,23 @@ export function mount(root, api) {
     }
   }
 
-  function candidates(entries) {
+  function candidates(entries, queue = false) {
     onList = false;
-    main.replaceChildren(row(back(), heading(text("candidates"))));
+    main.replaceChildren(row(queue ? inboxBack() : back(), heading(text(queue ? "enqueue" : "candidates"))));
+    if (queue) main.append(hint(text("inboxHint")));
     const chosen = new Set();
     const boxes = [];
+    const saveKey = queue ? "enqueue" : "accept";
     const save = action(
-      "accept",
-      () => change({ action: "add", entries: [...chosen] }),
+      saveKey,
+      () => queue ? record([...chosen]) : change({ action: "add", entries: [...chosen] }),
       "ml-primary",
     );
     const all = element("input", "");
     all.type = "checkbox";
     const sync = () => {
       save.disabled = !chosen.size;
-      save.textContent = `${text("accept")}${chosen.size ? ` (${chosen.size})` : ""}`;
+      save.textContent = `${text(saveKey)}${chosen.size ? ` (${chosen.size})` : ""}`;
       all.checked = chosen.size === entries.length;
       all.indeterminate = chosen.size > 0 && !all.checked;
     };
@@ -471,11 +606,12 @@ export function mount(root, api) {
           "label",
           "ml-candidate",
           check,
-          element("span", "", `${text(entry.kind)} · #${entry.seq}　${entry.text}`),
+          element("span", "", [text(entry.kind), queue ? sourceLabel(entry) : `#${entry.seq}`,
+            entry.pattern, entry.text].filter(Boolean).join(" · ")),
         ),
       );
     }
-    main.append(row(save, action("cancel", showList)));
+    main.append(row(save, action("cancel", queue ? inbox : showList)));
     sync();
   }
 

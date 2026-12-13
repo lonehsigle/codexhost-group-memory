@@ -49,7 +49,7 @@ export function createGroups(api, invoke) {
       }));
   }
 
-  async function review(room) {
+  async function review(room, occurrences = false) {
     const { roomId, scope } = room;
     const result = await request("messages/read", { roomId, limit: 50 });
     ensure(result.roomId === roomId);
@@ -62,7 +62,7 @@ export function createGroups(api, invoke) {
           message.senderType !== "system",
       )
       .map(({ seq, content, senderType }) => ({ seq, roomId, content, senderType }));
-    return invoke("review", { scope, messages });
+    return invoke("review", { scope, messages, occurrences });
   }
 
   async function reflect(room, memberId, chinese) {

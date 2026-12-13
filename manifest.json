@@ -5,12 +5,12 @@
     "en": "Memory Library",
     "zh-CN": "增强记忆库"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "lonehsigle",
   "repository": "https://github.com/lonehsigle/codexhost-group-memory",
   "description": {
-    "en": "Distill lessons from chats, search memories across projects, and publish confirmed notes to group chat.",
-    "zh-CN": "从会话中提炼经验，跨项目检索记忆，将确认过的内容同步到群聊。"
+    "en": "Review recurring corrections, trace local memories to their sources and publish confirmed notes to group chat.",
+    "zh-CN": "复核重复纠错，追溯本机记忆的来源，跨项目检索并按需发布到群聊。"
   },
   "details": {
     "en": "A local, versioned memory library for CodexHost Desktop and Web.\n\n## Features\n\n- **Libraries**: global, project, agent and per-group libraries, up to 500 entries each, with keyword search across all of them.\n- **Six memory types**: rule, decision, correction, error, pattern and state. Helpful/Incorrect feedback and time decay rank entries; rules never decay.\n- **Review on demand**: extract lines labeled `Decision:`, `Pattern:`, `Rule:` and so on from recent public group messages or a local thread (last 10 turns). Nothing is saved until you check it; use Select all for long lists.\n- **Filter and export**: filter a library by type or keyword, then copy the visible entries as Markdown.\n- **History**: the last 50 local versions; restoring creates a new version.\n- **Group publishing**: preview the full shared-memory document first. The plugin maintains only its own marked section and keeps your notes.\n\n## Boundaries\n\nData stays in this Host's extension data directory. Regular chats are never scanned or modified, and nothing is sent to third-party memory services. Asking a member to reflect posts a public request and can use model credits. Thread review and Desktop group access use the local `codexhost` CLI.",

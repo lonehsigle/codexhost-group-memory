@@ -14,7 +14,10 @@ const fail = (message) => {
 if (manifest.manifestVersion !== 2 || manifest.id !== "group-memory" || !manifest.version)
   fail("invalid manifest.json");
 
-const sources = ["backend.mjs", "engine.mjs", "cli.mjs", "groups.mjs", "locale.mjs", "page.mjs"];
+const sources = [
+  "backend.mjs", "engine.mjs", "cli.mjs", "groups.mjs", "locale.mjs", "page.mjs",
+  "learnings.mjs", "learning-import.mjs",
+];
 const images = [manifest.icon, ...(manifest.screenshots ?? [])].filter(Boolean);
 const files = [
   "manifest.json",

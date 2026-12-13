@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { groupCli, readThread } from "./cli.mjs";
+import { groupCli, readThread, threadId } from "./cli.mjs";
 import { check, extract, normalize, project, rank } from "./engine.mjs";
+import { createLearnings } from "./learnings.mjs";
 
 const errors = new Set([
   "invalid",
@@ -13,6 +14,7 @@ const errors = new Set([
   "edited",
   "cli",
   "thread",
+  "sourceUsed",
 ]);
 
 function validateScope(scope) {
@@ -75,6 +77,7 @@ export function activate(ctx) {
   const history =
     database.prepare(`SELECT version, updated, action, json_array_length(items) AS count
     FROM snapshots WHERE scope = ? ORDER BY version DESC`);
+  const learnings = createLearnings(database);
 
   function read(scope, expected) {
     validateScope(scope);
@@ -94,14 +97,40 @@ export function activate(ctx) {
     });
   }
 
+  function write(method, operation) {
+    register(method, (params) => {
+      validateScope(params.scope);
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const result = operation(params);
+        database.exec("COMMIT");
+        return result;
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
   register("scopes", () =>
     database.prepare("SELECT scope, title FROM latest ORDER BY updated DESC").all(),
   );
   register("read", ({ scope, lastSeq = 0 }) => {
     const { version, items } = read(scope);
+    const linked = learnings.links(scope);
+    for (const item of items) if (linked.has(item.id)) item.hasLearnings = true;
     return { version, items: rank(items, lastSeq) };
   });
-  register("change", (params) => {
+  register("learnings", ({ scope }) => {
+    validateScope(scope);
+    return learnings.list(scope);
+  });
+  write("record", ({ scope, entries }) => learnings.record(scope, entries));
+  write("ignore", (params) => {
+    learnings.resolve(params);
+    return { ignored: true };
+  });
+  write("change", (params) => {
     const { scope, version, title, action, restore } = params;
     check(
       Number.isSafeInteger(version) &&
@@ -110,29 +139,31 @@ export function activate(ctx) {
         title.trim() &&
         title.length <= 500,
     );
-    database.exec("BEGIN IMMEDIATE");
-    try {
-      const now = Date.now();
-      let { items } = read(scope, version);
-      if (action === "create") {
-        check(version === 0 && /^(?:project|agent):/u.test(scope), "conflict");
-      } else if (action === "restore") {
-        const row = snapshot.get(scope, restore);
-        check(row && restore < version, "conflict");
-        items = JSON.parse(row.items);
+    const now = Date.now();
+    let { items } = read(scope, version);
+    const next = version + 1;
+    if (action === "create") {
+      check(version === 0 && /^(?:project|agent):/u.test(scope), "conflict");
+    } else if (action === "restore") {
+      const row = snapshot.get(scope, restore);
+      check(row && restore < version, "conflict");
+      items = JSON.parse(row.items);
+    } else if (action === "promote") {
+      const { kind, text, replace } = params;
+      if (replace !== undefined) {
+        check(items.some((item) => item.id === replace && !item.archived), "conflict");
+        edit(items, { action: "edit", id: replace, kind, text }, now);
       } else {
-        edit(items, params, now);
+        edit(items, { action: "add", entries: [{ kind, text }] }, now);
       }
-      const next = version + 1;
-      if (!version) save.run(scope, 0, title, now, "initial", "[]");
-      save.run(scope, next, title, now, action, JSON.stringify(items));
-      prune.run(scope, next - 50);
-      database.exec("COMMIT");
-      return { version: next };
-    } catch (error) {
-      database.exec("ROLLBACK");
-      throw error;
+      learnings.resolve(params, replace ?? items.at(-1).id, next);
+    } else {
+      edit(items, params, now);
     }
+    if (!version) save.run(scope, 0, title, now, "initial", "[]");
+    save.run(scope, next, title, now, action, JSON.stringify(items));
+    prune.run(scope, next - 50);
+    return { version: next };
   });
   register("history", ({ scope, version }) => {
     validateScope(scope);
@@ -157,7 +188,7 @@ export function activate(ctx) {
     }
     return results;
   });
-  register("review", async ({ scope, thread, messages }) => {
+  register("review", async ({ scope, thread, messages, occurrences = false }) => {
     const { items } = read(scope);
     const group = scope.startsWith("group:");
     if (thread !== undefined) {
@@ -167,6 +198,10 @@ export function activate(ctx) {
     check(Array.isArray(messages));
     if (thread === undefined) check(messages.length <= 50);
     if (group) check(messages.every((message) => `group:${message.roomId}` === scope));
+    if (occurrences) {
+      const source = group ? scope : threadId(thread);
+      return extract(messages, items, true).map((entry) => ({ ...entry, source }));
+    }
     return extract(messages, items).map((entry) => ({ ...entry, source: thread || "" }));
   });
   register("preview", (params) => {
