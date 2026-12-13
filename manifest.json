@@ -1,24 +1,43 @@
 {
   "manifestVersion": 2,
   "id": "group-memory",
-  "name": { "en": "Memory Library", "zh-CN": "增强记忆库" },
-  "version": "1.0.0",
+  "name": {
+    "en": "Memory Library",
+    "zh-CN": "增强记忆库"
+  },
+  "version": "1.1.0",
   "author": "lonehsigle",
   "repository": "https://github.com/lonehsigle/codexhost-group-memory",
   "description": {
-    "en": "Review lessons from conversations and publish selected memories to group chat.",
+    "en": "Distill lessons from chats, search memories across projects, and publish confirmed notes to group chat.",
     "zh-CN": "从会话中提炼经验，跨项目检索记忆，将确认过的内容同步到群聊。"
   },
   "details": {
-    "en": "Stores versioned memories on this Host. Group reviews use public messages only. Asking a member to reflect posts a public request and can use model credits. Regular chats are never modified.",
-    "zh-CN": "记忆和历史版本保存在当前 Host。群聊提炼只使用公开消息。邀请成员复盘会发送公开消息，可能消耗模型额度。不会改写普通会话。"
+    "en": "A local, versioned memory library for CodexHost Desktop and Web.\n\n## Features\n\n- **Libraries**: global, project, agent and per-group libraries, up to 500 entries each, with keyword search across all of them.\n- **Six memory types**: rule, decision, correction, error, pattern and state. Helpful/Incorrect feedback and time decay rank entries; rules never decay.\n- **Review on demand**: extract lines labeled `Decision:`, `Pattern:`, `Rule:` and so on from recent public group messages or a local thread (last 10 turns). Nothing is saved until you check it; use Select all for long lists.\n- **Filter and export**: filter a library by type or keyword, then copy the visible entries as Markdown.\n- **History**: the last 50 local versions; restoring creates a new version.\n- **Group publishing**: preview the full shared-memory document first. The plugin maintains only its own marked section and keeps your notes.\n\n## Boundaries\n\nData stays in this Host's extension data directory. Regular chats are never scanned or modified, and nothing is sent to third-party memory services. Asking a member to reflect posts a public request and can use model credits. Thread review and Desktop group access use the local `codexhost` CLI.",
+    "zh-CN": "运行在 CodexHost Desktop 与 Web 的本机记忆库，带版本历史。\n\n## 功能\n\n- **多个记忆库**：全局、项目、Agent 与群聊库，每库最多 500 条，支持跨库关键词搜索。\n- **六类记忆**：规则、决策、纠错、错误、经验、状态。「有用」「有误」反馈与时间衰减决定排序，规则不随时间衰减。\n- **按需提炼**：从最近的群公开消息或本机会话（最近 10 轮）中提取带 `决策：`、`经验：`、`规则：` 等标签的行，勾选后才保存，候选较多时可「全选」。\n- **筛选与导出**：按类型或关键词筛选当前库，一键把可见条目复制为 Markdown。\n- **版本历史**：保留最近 50 个本地版本，恢复会生成新版本。\n- **群聊发布**：先预览完整的群共享记忆文档，插件只维护自己标记的段落，保留原有笔记。\n\n## 边界\n\n数据保存在当前 Host 的扩展数据目录。不扫描、不改写普通会话，不向第三方记忆服务发送内容。邀请成员复盘会发送公开消息，可能消耗模型额度。会话提炼与 Desktop 群聊读写依赖本机 `codexhost` CLI。"
   },
-  "categories": ["workflow", "tools"],
+  "categories": [
+    "workflow",
+    "tools"
+  ],
+  "icon": "assets/icon.png",
+  "screenshots": [
+    "assets/screenshot-library.png",
+    "assets/screenshot-review.png",
+    "assets/screenshot-publish.png",
+    "assets/screenshot-dark-en.png"
+  ],
   "page": {
     "apiVersion": 1,
     "entry": "page.mjs",
     "style": "style.css",
-    "title": { "en": "Memory Library", "zh-CN": "增强记忆库" }
+    "title": {
+      "en": "Memory Library",
+      "zh-CN": "增强记忆库"
+    }
   },
-  "backend": { "apiVersion": 1, "entry": "backend.mjs" }
+  "backend": {
+    "apiVersion": 1,
+    "entry": "backend.mjs"
+  }
 }

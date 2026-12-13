@@ -39,6 +39,10 @@ export function mount(root, api) {
   let connectionError = "";
   let current;
   let archived = false;
+  let onList = false;
+  let searchText = "";
+  let filterKind = "";
+  let filterText = "";
   const library = () => libraries.get(selected);
   const isGroup = () => selected.startsWith("group:");
   const name = (entry) => (entry.scope === "global" ? text("global") : entry.title);
@@ -110,6 +114,7 @@ export function mount(root, api) {
     if (!entry) throw new Error("conflict");
     const data = await invoke("read", { scope, lastSeq: entry.lastSeq ?? 0 });
     if (scope !== selected || focusId) archived = false;
+    if (scope !== selected || focusId) filterKind = filterText = "";
     current = data;
     selected = scope;
     drawNavigation();
@@ -122,11 +127,15 @@ export function mount(root, api) {
   }
 
   function drawNavigation() {
-    const query = field(text("search"), 200);
+    const query = field(text("search"), 200, searchText);
     query.type = "search";
+    query.oninput = () => {
+      searchText = query.value;
+    };
     const search = async () => {
       if (!query.value.trim()) return showList();
       const matches = await invoke("search", { query: query.value });
+      onList = false;
       main.replaceChildren(row(back(), heading(text("search"))), hint(text("searchHint")));
       if (!matches.length) main.append(hint(text("emptySearch")));
       for (const entry of matches) {
@@ -177,6 +186,9 @@ export function mount(root, api) {
       text("addScope"),
     );
     const title = field(text("name"), 120);
+    title.onkeydown = (event) => {
+      if (!event.isComposing && event.key === "Enter") void run(create);
+    };
     const create = async () => {
       const value = title.value.trim();
       if (!value) throw new Error("invalid");
@@ -187,12 +199,14 @@ export function mount(root, api) {
       }
       await open(scope);
     };
+    onList = false;
     main.replaceChildren(
       row(back(), heading(text("addScope"))),
       type,
       title,
       row(action("create", create, "ml-primary")),
     );
+    title.focus();
   }
 
   async function change(patch) {
@@ -210,9 +224,20 @@ export function mount(root, api) {
     const kind = choice(
       kinds.map((key) => [key, text(key)]),
       item?.kind ?? "decision",
-      text("add"),
+      text("kind"),
     );
     const input = field(text("text"), 500, item?.text, true);
+    const counter = hint("");
+    const count = () => {
+      counter.textContent = `${input.value.length} / 500 · ${text("saveHint")}`;
+    };
+    input.oninput = count;
+    input.onkeydown = (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void run(save);
+      else if (event.key === "Escape") showList();
+    };
+    count();
     const save = () => {
       const entry = { kind: kind.value, text: input.value };
       return change(
@@ -224,17 +249,21 @@ export function mount(root, api) {
             },
       );
     };
+    onList = false;
     main.replaceChildren(
       heading(`${name(library())} · ${text(item ? "edit" : "add")}`),
       kind,
       input,
+      counter,
       row(action("save", save, "ml-primary"), action("cancel", showList)),
     );
+    input.focus();
   }
 
+  const markdown = (item) => `- [${text(item.kind)}] ${item.text}`;
   function copy(item) {
     return action("copy", async () => {
-      await navigator.clipboard.writeText(`- [${text(item.kind)}] ${item.text}`);
+      await navigator.clipboard.writeText(markdown(item));
       return "copied";
     });
   }
@@ -259,6 +288,7 @@ export function mount(root, api) {
     if (archived)
       controls.append(
         action("delete", () => {
+          onList = false;
           main.replaceChildren(
             heading(text("confirmDelete")),
             element("p", "", item.text),
@@ -274,6 +304,8 @@ export function mount(root, api) {
       controls,
     );
     article.id = item.id;
+    article.dataset.kind = item.kind;
+    article.dataset.text = item.text.toLowerCase();
     return article;
   }
 
@@ -305,13 +337,56 @@ export function mount(root, api) {
       main.append(
         hint(archived ? text("archive") + " · 0" : text(isGroup() ? "emptyGroup" : "empty")),
       );
-    for (const item of visible) main.append(renderItem(item));
+    const articles = visible.map(renderItem);
+    if (visible.length > 5) main.append(filters(articles));
+    main.append(...articles);
+    if (visible.length)
+      tools.append(
+        action("copyAll", async () => {
+          const shown = visible.filter((_, index) => !articles[index].hidden);
+          if (!shown.length) return "noMatch";
+          await navigator.clipboard.writeText(shown.map(markdown).join("\n"));
+          return "copied";
+        }),
+      );
     if (room.roomId) main.append(row(action("remove", () => preview(true), "ml-quiet")));
+    onList = true;
+  }
+
+  function filters(articles) {
+    const kind = choice(
+      [["", text("allKinds")], ...kinds.map((key) => [key, text(key)])],
+      filterKind,
+      text("kind"),
+    );
+    const query = field(text("filter"), 200, filterText);
+    query.type = "search";
+    const summary = hint("");
+    summary.setAttribute("aria-live", "polite");
+    const apply = () => {
+      filterKind = kind.value;
+      filterText = query.value;
+      const terms = filterText.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+      for (const article of articles)
+        article.hidden =
+          (filterKind && article.dataset.kind !== filterKind) ||
+          !terms.every((term) => article.dataset.text.includes(term));
+      const shown = articles.filter((article) => !article.hidden).length;
+      summary.textContent =
+        shown === articles.length
+          ? ""
+          : `${text(shown ? "showing" : "noMatch")}${shown ? ` ${shown} / ${articles.length}` : ""}`;
+    };
+    kind.onchange = apply;
+    query.oninput = apply;
+    apply();
+    return element("div", "ml-filter", kind, query, summary);
   }
 
   function review() {
     const room = library();
     const thread = field(text("thread"), 256);
+    onList = false;
     main.replaceChildren(
       row(back(), heading(`${name(room)} · ${text("review")}`)),
       hint(text(isGroup() ? "localReview" : "threadHint")),
@@ -354,21 +429,42 @@ export function mount(root, api) {
   }
 
   function candidates(entries) {
+    onList = false;
     main.replaceChildren(row(back(), heading(text("candidates"))));
     const chosen = new Set();
+    const boxes = [];
     const save = action(
       "accept",
       () => change({ action: "add", entries: [...chosen] }),
       "ml-primary",
     );
-    save.disabled = true;
+    const all = element("input", "");
+    all.type = "checkbox";
+    const sync = () => {
+      save.disabled = !chosen.size;
+      save.textContent = `${text("accept")}${chosen.size ? ` (${chosen.size})` : ""}`;
+      all.checked = chosen.size === entries.length;
+      all.indeterminate = chosen.size > 0 && !all.checked;
+    };
+    all.onchange = () => {
+      for (const [index, box] of boxes.entries()) {
+        box.checked = all.checked;
+        if (all.checked) chosen.add(entries[index]);
+        else chosen.delete(entries[index]);
+      }
+      sync();
+    };
+    main.append(
+      element("label", "ml-candidate ml-all", all, element("span", "", text("selectAll"))),
+    );
     for (const entry of entries) {
       const check = element("input", "");
       check.type = "checkbox";
+      boxes.push(check);
       check.onchange = () => {
         if (check.checked) chosen.add(entry);
         else chosen.delete(entry);
-        save.disabled = !chosen.size;
+        sync();
       };
       main.append(
         element(
@@ -380,10 +476,12 @@ export function mount(root, api) {
       );
     }
     main.append(row(save, action("cancel", showList)));
+    sync();
   }
 
   async function history() {
     const versions = await invoke("history", { scope: selected });
+    onList = false;
     main.replaceChildren(
       row(back(), heading(`${name(library())} · ${text("history")}`)),
       hint(text("restoreHint")),
@@ -422,6 +520,7 @@ export function mount(root, api) {
 
   async function preview(remove) {
     const plan = await groups.preview(library(), current.version, chinese, remove);
+    onList = false;
     main.replaceChildren(
       row(back(), heading(`${name(library())} · ${text("publish")}`)),
       hint(text("notes")),
@@ -450,7 +549,7 @@ export function mount(root, api) {
     chinese = locale.startsWith("zh");
     if (current && !busy) {
       drawNavigation();
-      showList();
+      if (onList) showList();
     }
   });
   navigation.append(action("refresh", refresh));

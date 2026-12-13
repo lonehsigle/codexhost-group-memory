@@ -100,6 +100,25 @@
   flex-wrap: wrap;
 }
 
+.ml-filter {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+
+.ml-filter .ml-muted {
+  grid-column: 1 / -1;
+}
+
+.ml-filter .ml-muted:empty {
+  display: none;
+}
+
+.ml-app .ml-item[hidden] {
+  display: none;
+}
+
 .ml-app button,
 .ml-app .ml-field {
   min-height: 34px;
@@ -216,6 +235,13 @@
   min-height: 44px;
   align-items: baseline;
   gap: 10px;
+}
+
+.ml-app .ml-all {
+  border-top: 0;
+  min-height: 32px;
+  color: var(--ml-muted);
+  font-size: 12.5px;
 }
 
 .ml-candidate input {
