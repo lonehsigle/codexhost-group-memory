@@ -54,6 +54,14 @@ test("rank: state decays with group progress", () => {
   assert.ok(stale.salience < 0.45 && !stale.active);
 });
 
+test("rank keeps content age separate from the latest feedback time", () => {
+  const now = 120 * day;
+  const [old] = rank([item({ updated: now, contentUpdated: 0 })], 0, now);
+  const [legacy] = rank([item({ updated: 0 })], 0, now);
+  assert.equal(old.salience, legacy.salience);
+  assert.equal(old.active, false);
+});
+
 test("extract finds labeled lines, skips code, duplicates and review prompts", () => {
   const messages = [
     { seq: 1, senderType: "user", content: "决策：使用 SQLite\n经验: 先写测试" },

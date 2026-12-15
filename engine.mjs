@@ -31,7 +31,7 @@ export function rank(items, lastSeq, now = Date.now()) {
   return items
     .map((item) => {
       const { kind, helpful, harmful, pinned, updated, seq } = item;
-      const age = Math.max(0, now - updated) / 86_400_000;
+      const age = Math.max(0, now - (item.contentUpdated ?? updated)) / 86_400_000;
       const elapsed = seq ? Math.max(0, lastSeq - seq) : 0;
       const periods = kind === "rule" ? 0 : kind === "state" ? age / 3 + elapsed / 40 : age / 30;
       const weight = weights[kind] + 1.6 * Math.log1p(helpful) - 2.8 * harmful;

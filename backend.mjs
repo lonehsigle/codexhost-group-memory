@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { groupCli, readThread, threadId } from "./cli.mjs";
 import { check, extract, normalize, project, rank } from "./engine.mjs";
 import { createLearnings } from "./learnings.mjs";
+import { matchesTerms, searchTerms } from "./query.mjs";
 
 const errors = new Set([
   "invalid",
@@ -39,6 +40,7 @@ function edit(items, { action, id, entries, ...input }, now) {
         helpful: 0,
         harmful: 0,
         updated: now,
+        contentUpdated: now,
         pinned: false,
         archived: false,
       });
@@ -46,7 +48,8 @@ function edit(items, { action, id, entries, ...input }, now) {
   } else {
     const item = items.find((entry) => entry.id === id);
     check(item);
-    if (action === "edit") Object.assign(item, normalize(input));
+    item.contentUpdated ??= item.updated;
+    if (action === "edit") Object.assign(item, normalize(input), { contentUpdated: now });
     else if (action === "helpful" || action === "harmful") item[action]++;
     else if (action === "pinned" || action === "archived") item[action] = !item[action];
     else if (action === "delete") items.splice(items.indexOf(item), 1);
@@ -174,14 +177,13 @@ export function activate(ctx) {
   });
   register("search", ({ query }) => {
     check(typeof query === "string" && query.trim() && query.length <= 200);
-    const terms = query.trim().toLowerCase().split(/\s+/u);
+    const terms = searchTerms(query);
     const results = [];
     for (const { scope, title, items } of database
       .prepare("SELECT scope, title, items FROM latest ORDER BY updated DESC")
       .iterate()) {
       for (const item of JSON.parse(items)) {
-        const text = `${title} ${item.text}`.toLowerCase();
-        if (!item.archived && terms.every((term) => text.includes(term)))
+        if (!item.archived && matchesTerms([title, item.text], terms))
           results.push({ scope, title, ...item });
         if (results.length === 100) return results;
       }

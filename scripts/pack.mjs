@@ -16,7 +16,7 @@ if (manifest.manifestVersion !== 2 || manifest.id !== "group-memory" || !manifes
 
 const sources = [
   "backend.mjs", "engine.mjs", "cli.mjs", "groups.mjs", "locale.mjs", "page.mjs",
-  "learnings.mjs", "learning-import.mjs",
+  "learnings.mjs", "learning-import.mjs", "query.mjs",
 ];
 const images = [manifest.icon, ...(manifest.screenshots ?? [])].filter(Boolean);
 const files = [

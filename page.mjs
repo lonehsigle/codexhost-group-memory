@@ -1,6 +1,7 @@
 import { createGroups } from "./groups.mjs";
 import { parseLearnings } from "./learning-import.mjs";
 import { translate } from "./locale.mjs";
+import { matchesTerms, searchTerms } from "./query.mjs";
 
 function element(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -44,6 +45,8 @@ export function mount(root, api) {
   let searchText = "";
   let filterKind = "";
   let filterText = "";
+  let learningKind = "";
+  let learningText = "";
   const library = () => libraries.get(selected);
   const isGroup = () => selected.startsWith("group:");
   const name = (entry) => (entry.scope === "global" ? text("global") : entry.title);
@@ -116,6 +119,7 @@ export function mount(root, api) {
     const data = await invoke("read", { scope, lastSeq: entry.lastSeq ?? 0 });
     if (scope !== selected || focusId) archived = false;
     if (scope !== selected || focusId) filterKind = filterText = "";
+    if (scope !== selected) learningKind = learningText = "";
     current = data;
     selected = scope;
     drawNavigation();
@@ -210,11 +214,11 @@ export function mount(root, api) {
     title.focus();
   }
 
-  async function change(patch) {
+  async function change(patch, version = current.version) {
     await invoke("change", {
       scope: selected,
       title: name(library()),
-      version: current.version,
+      version,
       ...patch,
     });
     if (patch.action === "promote") {
@@ -225,7 +229,36 @@ export function mount(root, api) {
     return isGroup() ? "changed" : "saved";
   }
 
+  function draftRecovery(contents, reload = () => open(selected)) {
+    let stale = false;
+    const node = element(
+      "div", "ml-recovery",
+      hint(text("draftHint")),
+      row(
+        action("copyDraft", async () => {
+          await navigator.clipboard.writeText(contents());
+          return "copied";
+        }),
+        action("discardDraft", reload),
+      ),
+    );
+    node.hidden = true;
+    const protect = async (operation) => {
+      if (stale) throw new Error("draftConflict");
+      try {
+        return await operation();
+      } catch (error) {
+        if (error.message !== "conflict") throw error;
+        stale = true;
+        node.hidden = false;
+        throw new Error("draftConflict");
+      }
+    };
+    return { node, protect };
+  }
+
   function editor(item) {
+    const version = current.version;
     const kind = choice(
       kinds.map((key) => [key, text(key)]),
       item?.kind ?? "decision",
@@ -238,12 +271,13 @@ export function mount(root, api) {
     };
     input.oninput = count;
     input.onkeydown = (event) => {
-      if (event.isComposing) return;
+      if (event.isComposing || busy) return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void run(save);
       else if (event.key === "Escape") showList();
     };
     count();
-    const save = () => {
+    const recovery = draftRecovery(() => markdown({ kind: kind.value, text: input.value }));
+    const save = () => recovery.protect(() => {
       const entry = { kind: kind.value, text: input.value };
       return change(
         item
@@ -252,14 +286,16 @@ export function mount(root, api) {
               action: "add",
               entries: [{ ...entry, seq: library().lastSeq ?? 0 }],
             },
+        version,
       );
-    };
+    });
     onList = false;
     main.replaceChildren(
       heading(`${name(library())} · ${text(item ? "edit" : "add")}`),
       kind,
       input,
       counter,
+      recovery.node,
       row(action("save", save, "ml-primary"), action("cancel", showList)),
     );
     input.focus();
@@ -311,7 +347,7 @@ export function mount(root, api) {
     );
     article.id = item.id;
     article.dataset.kind = item.kind;
-    article.dataset.text = item.text.toLowerCase();
+    article.dataset.text = item.text;
     return article;
   }
 
@@ -345,7 +381,7 @@ export function mount(root, api) {
         hint(archived ? text("archive") + " · 0" : text(isGroup() ? "emptyGroup" : "empty")),
       );
     const articles = visible.map(renderItem);
-    if (visible.length > 5) main.append(filters(articles));
+    if (visible.length || filterKind || filterText) main.append(filters(articles));
     main.append(...articles);
     if (visible.length)
       tools.append(
@@ -360,29 +396,35 @@ export function mount(root, api) {
     onList = true;
   }
 
-  function filters(articles) {
+  function filters(articles, learning = false) {
+    const availableKinds = learning ? [...kinds, "suggestion"] : kinds;
     const kind = choice(
-      [["", text("allKinds")], ...kinds.map((key) => [key, text(key)])],
-      filterKind,
+      [["", text("allKinds")], ...availableKinds.map((key) => [key, text(key)])],
+      learning ? learningKind : filterKind,
       text("kind"),
     );
-    const query = field(text("filter"), 200, filterText);
+    const query = field(text(learning ? "learningFilter" : "filter"), 200, learning ? learningText : filterText);
     query.type = "search";
     const summary = hint("");
     summary.setAttribute("aria-live", "polite");
     const apply = () => {
-      filterKind = kind.value;
-      filterText = query.value;
-      const terms = filterText.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+      if (learning) {
+        learningKind = kind.value;
+        learningText = query.value;
+      } else {
+        filterKind = kind.value;
+        filterText = query.value;
+      }
+      const terms = searchTerms(query.value);
       for (const article of articles)
         article.hidden =
-          (filterKind && article.dataset.kind !== filterKind) ||
-          !terms.every((term) => article.dataset.text.includes(term));
+          Boolean(kind.value && article.dataset.kind !== kind.value) ||
+          !matchesTerms([article.dataset.text], terms);
       const shown = articles.filter((article) => !article.hidden).length;
       summary.textContent =
         shown === articles.length
           ? ""
-          : `${text(shown ? "showing" : "noMatch")}${shown ? ` ${shown} / ${articles.length}` : ""}`;
+          : `${text(shown ? "showing" : learning ? "noLearningMatch" : "noMatch")}${shown ? ` ${shown} / ${articles.length}` : ""}`;
     };
     kind.onchange = apply;
     query.oninput = apply;
@@ -418,18 +460,27 @@ export function mount(root, api) {
       tabs.append(tab);
       if (flag !== done) continue;
       if (!matches.length) main.append(hint(text(done ? "noReviewed" : "noPending")));
+      const pendingCount = (group) => group.events.filter((event) => event.status === "pending").length;
+      matches.sort((left, right) =>
+        pendingCount(right) - pendingCount(left) || right.events[0].id - left.events[0].id);
+      const articles = [];
       for (const group of matches) {
         const latest = group.events[0];
-        main.append(
-          element(
-            "article", "ml-item",
-            hint([text(group.kind), group.pattern, `${text("sources")} ${group.events.length}`,
-              text(latest.status)].filter(Boolean).join(" · ")),
-            element("p", "", latest.text),
-            row(action(done ? "evidence" : "decide", () => learningDetail(group)), hint(sourceLabel(latest))),
-          ),
+        const article = element(
+          "article", "ml-item",
+          hint([text(group.kind), group.pattern, `${text("sources")} ${group.events.length}`,
+            `${text("pending")} ${pendingCount(group)}`,
+            text(latest.status)].filter(Boolean).join(" · ")),
+          element("p", "", latest.text),
+          row(action(done ? "evidence" : "decide", () => learningDetail(group)), hint(sourceLabel(latest))),
         );
+        article.dataset.kind = group.kind;
+        article.dataset.text = [group.pattern, ...group.events.flatMap((event) =>
+          [event.text, sourceLabel(event), event.note ?? ""])].join(" ");
+        articles.push(article);
       }
+      if (articles.length || learningKind || learningText) main.append(filters(articles, true));
+      main.append(...articles);
     }
   }
 
@@ -470,6 +521,7 @@ export function mount(root, api) {
   }
 
   function learningDetail({ kind, pattern, events }) {
+    const version = current.version;
     const latest = events[0];
     const pending = events.filter((event) => event.status === "pending");
     const memoryId = events.find((event) => event.memoryId)?.memoryId;
@@ -500,17 +552,25 @@ export function mount(root, api) {
     );
     const conclusion = field(text("conclusion"), 500, memory?.text, true);
     const note = field(text("note"), 300);
-    const promote = () => change({
+    const recovery = draftRecovery(
+      () => [markdown({ kind: type.value, text: conclusion.value }), note.value].filter(Boolean).join("\n\n"),
+      async () => {
+        await open(selected);
+        await inbox();
+      },
+    );
+    const promote = () => recovery.protect(() => change({
       action: "promote", id: latest.id, kind: type.value, text: conclusion.value,
       note: note.value, replace: memory?.id,
-    });
-    const ignore = async () => {
+    }, version));
+    const ignore = () => recovery.protect(async () => {
       await invoke("ignore", { scope: selected, id: latest.id, note: note.value });
       await inbox();
       return "ignored";
-    };
+    });
     main.append(
       heading(text("decide")), hint(text("decisionHint")), type, conclusion, note,
+      recovery.node,
       row(action(memory ? "revise" : "promote", promote, "ml-primary"), action("ignore", ignore)),
     );
   }

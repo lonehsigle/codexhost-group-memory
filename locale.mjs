@@ -55,9 +55,21 @@ const copy = {
   kind: ["记忆类型", "Memory type"],
   allKinds: ["全部类型", "All types"],
   filter: ["筛选本库", "Filter this library"],
+  learningFilter: ["搜索摘要、关联键、来源或处理备注", "Search summaries, pattern keys, sources or review notes"],
+  noLearningMatch: ["没有符合筛选条件的学习记录。", "No learning records match the filter."],
   showing: ["筛选结果", "Showing"],
   noMatch: ["没有符合筛选条件的记忆。", "No memories match the filter."],
   saveHint: ["⌘/Ctrl + Enter 保存，Esc 取消", "⌘/Ctrl + Enter to save, Esc to cancel"],
+  draftConflict: [
+    "内容或依据已在别处更新，本次未保存。草稿仍保留在当前页面。",
+    "Memory or evidence changed elsewhere. Nothing was saved. Your draft remains on this page.",
+  ],
+  draftHint: [
+    "请先复制草稿，再放弃草稿并刷新，核对最新内容后重新编辑。离开此页面会丢失草稿。",
+    "Copy your draft before discarding it and refreshing. Review the latest content before editing again. Leaving this page loses the draft.",
+  ],
+  copyDraft: ["复制草稿", "Copy draft"],
+  discardDraft: ["放弃草稿并刷新", "Discard draft and refresh"],
   selectAll: ["全选", "Select all"],
   copied: ["已复制到剪贴板。", "Copied to clipboard."],
   changed: [
@@ -78,8 +90,8 @@ const copy = {
   suggestion: ["改进建议", "Suggestion"],
   inbox: ["学习记录", "Learning inbox"],
   inboxHint: [
-    "记录只保存在本库，复核前不会出现在记忆、搜索、导出或群发布预览中。",
-    "Records stay in this library. Unreviewed entries are excluded from memories, search, exports and group previews.",
+    "记录只保存在本库，复核前不会出现在记忆列表、跨库搜索、Markdown 导出或群发布预览中。",
+    "Records stay in this library. Unreviewed entries are excluded from memory lists, cross-library search, Markdown exports and group previews.",
   ],
   record: ["记一条", "Log a finding"],
   fromChat: ["从会话记录", "Log from chat"],
