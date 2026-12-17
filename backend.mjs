@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { groupCli, readThread, threadId } from "./cli.mjs";
 import { check, extract, normalize, project, rank } from "./engine.mjs";
 import { createLearnings } from "./learnings.mjs";
-import { matchesTerms, searchTerms } from "./query.mjs";
+import { matchesTerms, scoreSearchMatch, searchTerms } from "./query.mjs";
 
 const errors = new Set([
   "invalid",
@@ -50,7 +50,11 @@ function edit(items, { action, id, entries, ...input }, now) {
     check(item);
     item.contentUpdated ??= item.updated;
     if (action === "edit") Object.assign(item, normalize(input), { contentUpdated: now });
-    else if (action === "helpful" || action === "harmful") item[action]++;
+    else if (action === "verify") {
+      check(!item.archived);
+      item.contentUpdated = now;
+      if (Number.isSafeInteger(input.seq) && input.seq > 0) item.seq = input.seq;
+    } else if (action === "helpful" || action === "harmful") item[action]++;
     else if (action === "pinned" || action === "archived") item[action] = !item[action];
     else if (action === "delete") items.splice(items.indexOf(item), 1);
     else check(false);
@@ -61,6 +65,11 @@ function edit(items, { action, id, entries, ...input }, now) {
 
 export function activate(ctx) {
   const database = new DatabaseSync(join(ctx.dataDir, "memory.sqlite"));
+  try {
+    database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  } catch {
+    // Fallback cleanly if WAL is unavailable on the underlying filesystem.
+  }
   database.exec(`
     CREATE TABLE IF NOT EXISTS snapshots (
       scope TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
@@ -151,6 +160,24 @@ export function activate(ctx) {
       const row = snapshot.get(scope, restore);
       check(row && restore < version, "conflict");
       items = JSON.parse(row.items);
+    } else if (action === "archiveInactive") {
+      const lastSeq = Number.isSafeInteger(params.lastSeq) && params.lastSeq >= 0 ? params.lastSeq : 0;
+      const inactiveIds = new Set(
+        rank(items, lastSeq, now)
+          .filter((entry) => !entry.archived && !entry.active)
+          .map((entry) => entry.id),
+      );
+      if (!inactiveIds.size) return { version, archivedCount: 0 };
+      for (const item of items) {
+        if (!inactiveIds.has(item.id)) continue;
+        item.contentUpdated ??= item.updated;
+        item.archived = true;
+        item.updated = now;
+      }
+      if (!version) save.run(scope, 0, title, now, "initial", "[]");
+      save.run(scope, next, title, now, action, JSON.stringify(items));
+      prune.run(scope, next - 50);
+      return { version: next, archivedCount: inactiveIds.size };
     } else if (action === "promote") {
       const { kind, text, replace } = params;
       if (replace !== undefined) {
@@ -175,24 +202,64 @@ export function activate(ctx) {
     check(row, "conflict");
     return JSON.parse(row.items);
   });
-  register("search", ({ query }) => {
+  register("search", ({ query, kind, scope }) => {
     check(typeof query === "string" && query.trim() && query.length <= 200);
+    if (kind !== undefined && kind !== "") {
+      check(
+        typeof kind === "string" &&
+          ["rule", "correction", "decision", "error", "pattern", "state"].includes(kind),
+      );
+    }
+    if (scope !== undefined && scope !== "") validateScope(scope);
     const terms = searchTerms(query);
-    const results = [];
-    for (const { scope, title, items } of database
-      .prepare("SELECT scope, title, items FROM latest ORDER BY updated DESC")
-      .iterate()) {
-      for (const item of JSON.parse(items)) {
-        if (!item.archived && matchesTerms([title, item.text], terms))
-          results.push({ scope, title, ...item });
-        if (results.length === 100) return results;
+    const now = Date.now();
+    const scored = [];
+    const rows =
+      scope !== undefined && scope !== ""
+        ? database.prepare("SELECT scope, title, items FROM latest WHERE scope = ?").all(scope)
+        : database.prepare("SELECT scope, title, items FROM latest ORDER BY updated DESC").all();
+    for (const { scope: rowScope, title, items } of rows) {
+      const ranked = rank(JSON.parse(items), 0, now);
+      for (const item of ranked) {
+        if (item.archived) continue;
+        if (kind && item.kind !== kind) continue;
+        if (!matchesTerms([title, item.text], terms)) continue;
+        const relevance = scoreSearchMatch(
+          {
+            title,
+            text: item.text,
+            salience: item.salience,
+            pinned: item.pinned,
+            active: item.active,
+          },
+          terms,
+          query,
+        );
+        scored.push({
+          relevance,
+          salience: item.salience,
+          updated: item.updated ?? 0,
+          result: { scope: rowScope, title, ...item },
+        });
       }
     }
-    return results;
+    scored.sort(
+      (left, right) =>
+        right.relevance - left.relevance ||
+        right.salience - left.salience ||
+        right.updated - left.updated,
+    );
+    return scored.slice(0, 100).map((entry) => entry.result);
   });
-  register("review", async ({ scope, thread, messages, occurrences = false }) => {
+  register("review", async ({ scope, thread, text, messages, occurrences = false }) => {
     const { items } = read(scope);
     const group = scope.startsWith("group:");
+    if (text !== undefined) {
+      check(thread === undefined && typeof text === "string" && text.length <= 65536);
+      const raw = [{ seq: 1, senderType: "user", content: text }];
+      const source = "paste";
+      return extract(raw, items, occurrences).map((entry) => ({ ...entry, source }));
+    }
     if (thread !== undefined) {
       check(!group, "thread");
       messages = await readThread(ctx.dataDir, thread);

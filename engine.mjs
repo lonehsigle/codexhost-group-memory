@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { hasSecrets } from "./secrets.mjs";
 
 const weights = { rule: 4, correction: 3.6, decision: 3, error: 2.8, pattern: 2.4, state: 1.8 };
 const kinds = {
@@ -38,7 +39,10 @@ export function rank(items, lastSeq, now = Date.now()) {
       const flagged = !pinned && harmful >= 2 && harmful > helpful;
       const score = pinned ? 1000 + Math.max(0, weight) : Math.max(0.05, weight) * 0.5 ** periods;
       const salience = flagged || item.archived ? 0 : Math.round(score * 100) / 100;
-      return { ...item, salience, active: salience >= 0.45 };
+      const active = salience >= 0.45;
+      const ageDays = Math.floor(age);
+      const stale = !item.archived && !flagged && !active;
+      return { ...item, salience, active, ageDays, flagged, stale };
     })
     .sort((left, right) => right.salience - left.salience || right.updated - left.updated);
 }
@@ -115,6 +119,7 @@ export function project({ scope, items, lastSeq, content, limit, chinese, remove
     `${gap}${marker}v1:${gap.length}:${digest(scope + body)} -->\n${body}${ending}`;
   const candidates = rank(items, lastSeq).filter((item) => item.active);
   const lines = [];
+  let secretCount = 0;
   let bytes = Buffer.byteLength(before + wrap("") + after);
   if (!remove) {
     for (const item of candidates) {
@@ -123,6 +128,7 @@ export function project({ scope, items, lastSeq, content, limit, chinese, remove
       if (bytes + size > limit) continue;
       bytes += size;
       lines.push(line);
+      if (hasSecrets(item.text)) secretCount++;
     }
     check(lines.length || !candidates.length, "full");
   }
@@ -135,5 +141,6 @@ export function project({ scope, items, lastSeq, content, limit, chinese, remove
     total: candidates.length,
     bytes: Buffer.byteLength(next),
     changed: next !== content,
+    secretCount,
   };
 }

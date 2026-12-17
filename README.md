@@ -4,6 +4,22 @@
 
 独立的 codexhost 插件（`group-memory`）。保留 PR #1766 的分类型记忆、反馈排序和衰减思路；使用 `page` 和 `backend`，不修改 Host 核心或 Harness。Desktop 与 Web 共用同一个 Host 的记忆库。
 
+## 1.4.0 更新
+
+1.4.0 结合开源社区 Agent 记忆与 CodexHost 生态实践，重点增强凭据防泄露、相关性检索、记忆健康生命周期、跨库流转与版本可观测性。正式安装包为 Release 中的 `group-memory.zip`，自行构建时运行 `npm run pack`，再通过「导入插件」选择 `dist/group-memory.zip`。
+
+- **敏感凭据防泄露护栏**：新增纯本地零依赖检测模块，在编辑记忆、录入/复核学习记录、提取候选和群聊发布预览时自动识别常见 API Key、Token、私钥与含密码链接。绝不静默篡改原文，提供显式「一键脱敏」按钮；候选全选默认跳过疑似含敏感凭据的条目；群聊发布预览检测到疑似凭据时需勾选二次确认后方可发布。
+- **混合相关性跨库搜索**：跨库搜索从按库顺序截断升级为全局扫描并融合词法相关度（短语加权、词频饱和与长度归一化）和记忆显著度（置顶/活跃加权、低权/有误降权）排序，再取 Top 100；搜索接口支持按 `kind` / `scope` 过滤，结果页支持按类型筛选与一键复制为 Markdown。
+- **记忆健康体检与冷归档**：库列表页展示容量（`N / 500`）及活跃/衰减/有误统计，支持按健康状态筛选；为衰减记忆提供显式「确认仍有效」续期操作（不破坏反馈保留内容年龄的语义）；提供二次确认的「归档低权项」，以单次可回滚版本快照将低权与有误记忆移入归档。
+- **跨库复制、本地 Markdown 粘贴提取与版本 Diff**：支持将单条记忆跨库复制到全局、项目、Agent 或群聊库（目标为群聊库时仍保持仅写本机、需手动预览发布）；「提炼记忆」支持直接粘贴笔记或 `MEMORY.md` 在本地提取带标签候选；版本历史详情新增与上一版本的 `+ 新增 / ~ 修改 / - 删除` 结构化变更对比。
+- **并发与宿主生态加固**：SQLite 默认启用 `WAL` 与 `busy_timeout`，提升 Desktop 与 Web 共用数据库时的并发稳定性；同步适配 CodexHost 亮/暗主题（`colorScheme` / `onColorSchemeChange`）修复深色表单控件外观，可选订阅 `watchGroups` 静默更新群聊列表，筛选框支持 `Esc` 快速清空；打包脚本增加版本一致性、模块依赖完整性、浏览器模块隔离与静态安全门禁。
+
+旧版 SQLite 数据库与历史快照（v1.0–v1.3）完全向后兼容，无需手动迁移。
+
+### 1.4.0 Summary
+
+Version 1.4.0 adds local secret detection with explicit one-click redaction and group publish confirmation, relevance-and-salience ranked cross-library search, a library health overview with explicit validity renewal and two-click low-weight archiving, cross-library memory copying, local pasted Markdown extraction, structured snapshot diffs in history, SQLite WAL mode, CodexHost color-scheme & `watchGroups` support, and stricter static safety checks in `scripts/pack.mjs`. Existing databases and snapshots remain fully compatible without migration.
+
 ## 1.3.0 更新
 
 1.3.0 在 1.2.0 基础上改进衰减、检索与编辑冲突处理。正式安装包为 Release 中的 `group-memory.zip`，自行构建时运行 `npm run pack`，再通过「导入插件」选择 `dist/group-memory.zip`。
@@ -88,6 +104,9 @@ npm run icon    # 重新生成 assets/icon.png
 - [agent-memory 的来源指针与前序记录](https://github.com/tigerless-labs/agent-memory/blob/2648ba02d3c0364f9787f0e8fb49f69f47d2e3f7/packages/core/src/agent_memory/core/store.py#L259-L282)启发了记忆 ID 与处理版本的关联，本插件沿用已有的 SQLite 快照。
 - [Hindsight 按不同来源计数](https://github.com/hindsightai/hindsight/blob/fe2a6ddba4b05af7a0acced50cc207bcc97ec001/hindsight-api-slim/hindsight_api/engine/memories/pg/consolidation.py#L150-L181)启发了按出处去重和复核前再检查来源变化。来源数只辅助复核，不自动增加记忆权重。
 - [TencentDB Agent Memory 的私有与团队可见范围](https://github.com/TencentCloud/TencentDB-Agent-Memory/blob/8dd01fedd2741b75503a1c0b8acd3beb69e97a50/MemoryCore/src/metadata/service/permission-checker.ts#L65-L113)启发了复核与共享分离。本插件以当前 Host 为本地数据边界，不提供多人账号权限控制。
+- [agent-memory-sqlite-fts5](https://github.com/privatebyte-com/agent-memory-sqlite-fts5) 与 [codexhost-second-brain](https://github.com/sduhantao-maker/codexhost-second-brain) 启发了 SQLite WAL 并发加固与写入/发布前敏感凭据检测机制（本插件坚持显式提示与手动脱敏，不静默改写用户文本）。
+- [agent-memory-sqlite](https://github.com/Jerome-guo/agent-memory-sqlite) 启发了词法相关度与记忆质量融合排序；[claude-memory-health](https://github.com/alexknowshtml/claude-memory-health) 启发了热/冷记忆健康概览与低权条目批量归档。
+- [codexhost-group-task-board](https://github.com/lonehsigle/codexhost-group-task-board) 启发了二次确认批量清理、CodexHost 主题同步（`colorScheme`）、`watchGroups` 静默刷新与发布级静态安全打包校验。
 
 ## 许可
 

@@ -18,7 +18,7 @@ export function parseLearnings(markdown) {
       continue;
     }
     if (fence || /^(?: {4}|\t)/u.test(line)) continue;
-    const title = line.match(/^## +\[((LRN|ERR|FEAT)-\d{8}-[A-Z0-9]{3})\] +(.+)$/iu);
+    const title = line.match(/^## +\[((LRN|ERR|FEAT)-\d{8}-[A-Z0-9]{3,8})\] +(.+)$/iu);
     if (title) {
       const kind = category(title[2].toUpperCase(), title[3]);
       entry = { source: title[1].toUpperCase(), kind, text: "", pattern: "" };

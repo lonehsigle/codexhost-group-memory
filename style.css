@@ -107,6 +107,52 @@
   align-items: center;
 }
 
+.ml-filter-3 {
+  grid-template-columns: minmax(110px, 145px) minmax(110px, 145px) minmax(0, 1fr);
+}
+
+.ml-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--cx-page-radius);
+  background: var(--ml-tint);
+}
+
+.ml-warning {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-page-danger);
+  border-radius: var(--cx-page-radius);
+  background: color-mix(in srgb, var(--cx-page-danger) 8%, var(--cx-page-bg));
+}
+
+.ml-diff {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-page-border);
+  border-radius: var(--cx-page-radius);
+  background: var(--ml-tint);
+  font-size: 13px;
+}
+
+.ml-diff-add {
+  color: var(--cx-page-accent);
+}
+
+.ml-diff-del {
+  color: var(--cx-page-danger);
+}
+
+.ml-diff-mod {
+  color: var(--cx-page-text);
+}
+
 .ml-filter .ml-muted {
   grid-column: 1 / -1;
 }
@@ -125,12 +171,14 @@
 }
 
 .ml-app .ml-item[hidden],
-.ml-app .ml-recovery[hidden] {
+.ml-app .ml-recovery[hidden],
+.ml-app .ml-warning[hidden] {
   display: none;
 }
 
 .ml-app button,
 .ml-app .ml-field {
+  color-scheme: inherit;
   min-height: 34px;
   padding: 6px 10px;
   max-width: 100%;
@@ -277,6 +325,12 @@
 }
 
 @container memory (max-width: 660px) {
+  .ml-filter-3 {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .ml-filter-3 input {
+    grid-column: 1 / -1;
+  }
   .ml-view {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;

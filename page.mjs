@@ -1,7 +1,9 @@
+import { diffSnapshots } from "./diff.mjs";
 import { createGroups } from "./groups.mjs";
 import { parseLearnings } from "./learning-import.mjs";
 import { translate } from "./locale.mjs";
 import { matchesTerms, searchTerms } from "./query.mjs";
+import { detectSecrets, hasSecrets, redactSecrets } from "./secrets.mjs";
 
 function element(tag, className, ...children) {
   const node = document.createElement(tag);
@@ -45,8 +47,10 @@ export function mount(root, api) {
   let searchText = "";
   let filterKind = "";
   let filterText = "";
+  let filterHealth = "";
   let learningKind = "";
   let learningText = "";
+  let confirmBatchArchive = false;
   const library = () => libraries.get(selected);
   const isGroup = () => selected.startsWith("group:");
   const name = (entry) => (entry.scope === "global" ? text("global") : entry.title);
@@ -118,8 +122,9 @@ export function mount(root, api) {
     if (!entry) throw new Error("conflict");
     const data = await invoke("read", { scope, lastSeq: entry.lastSeq ?? 0 });
     if (scope !== selected || focusId) archived = false;
-    if (scope !== selected || focusId) filterKind = filterText = "";
+    if (scope !== selected || focusId) filterKind = filterText = filterHealth = "";
     if (scope !== selected) learningKind = learningText = "";
+    confirmBatchArchive = false;
     current = data;
     selected = scope;
     drawNavigation();
@@ -141,25 +146,58 @@ export function mount(root, api) {
       if (!query.value.trim()) return showList();
       const matches = await invoke("search", { query: query.value });
       onList = false;
-      main.replaceChildren(row(back(), heading(text("search"))), hint(text("searchHint")));
-      if (!matches.length) main.append(hint(text("emptySearch")));
+      const header = row(back(), heading(`${text("search")} (${matches.length})`));
+      const articles = [];
       for (const entry of matches) {
-        main.append(
-          element(
-            "article",
-            "ml-item",
-            hint(`${name(entry)} · ${text(entry.kind)}`),
-            element("p", "", entry.text),
-            row(
-              copy(entry),
-              action("open", () => open(entry.scope, entry.id)),
-            ),
-          ),
+        const meta = [name(entry), text(entry.kind)];
+        if (entry.pinned) meta.push(text("pinned"));
+        if (entry.active === false) meta.push(text(entry.flagged ? "flaggedHarmful" : "inactive"));
+        const controls = row(copy(entry), action("open", () => open(entry.scope, entry.id)));
+        if (libraries.size > 1) controls.append(action("copyTo", () => copyToScopeForm(entry, entry.scope)));
+        const article = element(
+          "article",
+          "ml-item",
+          hint(meta.join(" · ")),
+          element("p", "", entry.text),
+          controls,
         );
+        article.dataset.kind = entry.kind;
+        article.dataset.text = `${name(entry)} ${entry.text}`;
+        articles.push(article);
+      }
+      if (matches.length) {
+        header.append(
+          action("copyAll", async () => {
+            const shown = matches.filter((_, index) => !articles[index].hidden);
+            if (!shown.length) return "noMatch";
+            await navigator.clipboard.writeText(shown.map(markdown).join("\n"));
+            return "copied";
+          }),
+        );
+      }
+      main.replaceChildren(header, hint(text("searchHint")));
+      if (!matches.length) main.append(hint(text("emptySearch")));
+      else {
+        const kindFilter = choice(
+          [["", text("allKinds")], ...kinds.map((key) => [key, text(key)])],
+          "",
+          text("kind"),
+        );
+        kindFilter.onchange = () => {
+          for (const article of articles) {
+            article.hidden = Boolean(kindFilter.value && article.dataset.kind !== kindFilter.value);
+          }
+        };
+        main.append(row(kindFilter), ...articles);
       }
     };
     query.onkeydown = (event) => {
-      if (!event.isComposing && event.key === "Enter") void run(search);
+      if (event.isComposing) return;
+      if (event.key === "Enter") void run(search);
+      else if (event.key === "Escape" && query.value) {
+        query.value = searchText = "";
+        showList();
+      }
     };
     navigation.replaceChildren(
       element("div", "ml-search", query, action("find", search)),
@@ -215,7 +253,7 @@ export function mount(root, api) {
   }
 
   async function change(patch, version = current.version) {
-    await invoke("change", {
+    const result = await invoke("change", {
       scope: selected,
       title: name(library()),
       version,
@@ -223,10 +261,84 @@ export function mount(root, api) {
     });
     if (patch.action === "promote") {
       archived = false;
-      filterKind = filterText = "";
+      filterKind = filterText = filterHealth = "";
     }
+    confirmBatchArchive = false;
     await open(selected);
+    if (patch.action === "verify") return "verified";
+    if (patch.action === "archiveInactive")
+      return result?.archivedCount ? "archivedInactive" : "noInactive";
     return isGroup() ? "changed" : "saved";
+  }
+
+  function secretGuard(inputs, onRedacted) {
+    const fields = Array.isArray(inputs) ? inputs : [inputs];
+    const message = hint(text("secretWarning"));
+    const node = element(
+      "div",
+      "ml-warning",
+      message,
+      row(
+        action("redact", () => {
+          for (const input of fields) input.value = redactSecrets(input.value);
+          sync();
+          onRedacted?.();
+          return "redacted";
+        }),
+      ),
+    );
+    const sync = () => {
+      const detected = fields.some((input) => detectSecrets(input.value).length > 0);
+      node.hidden = !detected;
+    };
+    sync();
+    return { node, sync };
+  }
+
+  function copyToScopeForm(item, sourceScope = selected) {
+    const targets = [...libraries.values()].filter((entry) => entry.scope !== sourceScope);
+    if (!targets.length) {
+      status.textContent = text("noOtherLibrary");
+      return;
+    }
+    const target = choice(
+      targets.map((entry) => {
+        const type = entry.scope.split(":")[0];
+        const prefix = type === "project" || type === "agent" ? `${text(type)} · ` : "";
+        return [entry.scope, prefix + name(entry)];
+      }),
+      targets[0].scope,
+      text("targetScope"),
+    );
+    const copyAction = async () => {
+      const dest = libraries.get(target.value);
+      if (!dest) throw new Error("conflict");
+      const latest = await invoke("read", { scope: dest.scope, lastSeq: dest.lastSeq ?? 0 });
+      await invoke("change", {
+        scope: dest.scope,
+        title: name(dest),
+        version: latest.version,
+        action: "add",
+        entries: [
+          {
+            kind: item.kind,
+            text: item.text,
+            source: name(libraries.get(sourceScope) ?? { scope: sourceScope, title: sourceScope }),
+            seq: dest.lastSeq ?? 0,
+          },
+        ],
+      });
+      showList();
+      return dest.scope.startsWith("group:") ? "changed" : "copiedToLibrary";
+    };
+    onList = false;
+    main.replaceChildren(
+      row(back(), heading(text("copyToTitle"))),
+      hint(text("copyToHint")),
+      element("p", "ml-item", `${text(item.kind)} · ${item.text}`),
+      target,
+      row(action("copyTo", copyAction, "ml-primary"), action("cancel", showList)),
+    );
   }
 
   function draftRecovery(contents, reload = () => open(selected)) {
@@ -266,8 +378,10 @@ export function mount(root, api) {
     );
     const input = field(text("text"), 500, item?.text, true);
     const counter = hint("");
+    const guard = secretGuard(input, () => count());
     const count = () => {
       counter.textContent = `${input.value.length} / 500 · ${text("saveHint")}`;
+      guard.sync();
     };
     input.oninput = count;
     input.onkeydown = (event) => {
@@ -295,6 +409,7 @@ export function mount(root, api) {
       kind,
       input,
       counter,
+      guard.node,
       recovery.node,
       row(action("save", save, "ml-primary"), action("cancel", showList)),
     );
@@ -315,18 +430,25 @@ export function mount(root, api) {
     if (item.pinned) meta.push(text("pinned"));
     if (item.source) meta.push(item.source);
     if (item.seq && (item.source || isGroup())) meta.push(`#${item.seq}`);
-    if (!item.active && !item.archived) meta.push(text("inactive"));
+    if (!item.active && !item.archived) meta.push(text(item.flagged ? "flaggedHarmful" : "inactive"));
+    if (hasSecrets(item.text)) meta.push(`⚠ ${text("secretTag")}`);
     const controls = row();
     if (item.hasLearnings) controls.append(action("evidence", () => inbox(false, item.id)));
     if (!archived) {
       for (const key of ["helpful", "harmful"])
         controls.append(button(`${text(key)} ${item[key]}`, update(key)));
+      if (!item.active && !item.flagged)
+        controls.append(
+          action("verify", () => change({ action: "verify", id: item.id, seq: library().lastSeq ?? 0 })),
+        );
       controls.append(
         action(item.pinned ? "unpin" : "pinned", update("pinned")),
         action("edit", () => editor(item)),
       );
     }
-    controls.append(copy(item), action(archived ? "unarchive" : "archived", update("archived")));
+    controls.append(copy(item));
+    if (libraries.size > 1) controls.append(action("copyTo", () => copyToScopeForm(item)));
+    controls.append(action(archived ? "unarchive" : "archived", update("archived")));
     if (archived)
       controls.append(
         action("delete", () => {
@@ -348,6 +470,7 @@ export function mount(root, api) {
     article.id = item.id;
     article.dataset.kind = item.kind;
     article.dataset.text = item.text;
+    article.dataset.active = String(Boolean(item.active));
     return article;
   }
 
@@ -369,6 +492,7 @@ export function mount(root, api) {
       const count = current.items.filter((item) => item.archived === flag).length;
       const tab = button(`${text(flag ? "archive" : "live")} ${count}`, () => {
         archived = flag;
+        confirmBatchArchive = false;
         showList();
       });
       tab.setAttribute("aria-pressed", String(archived === flag));
@@ -376,12 +500,41 @@ export function mount(root, api) {
     }
     main.append(tabs);
     const visible = current.items.filter((item) => item.archived === archived);
+    if (!archived && visible.length) {
+      const activeCount = visible.filter((item) => item.active).length;
+      const staleCount = visible.filter((item) => item.stale).length;
+      const flaggedCount = visible.filter((item) => item.flagged).length;
+      const inactiveCount = visible.length - activeCount;
+      const stats = [
+        `${text("healthSummary")} ${current.items.length} / 500`,
+        `${text("activeCount")} ${activeCount}`,
+      ];
+      if (staleCount) stats.push(`${text("staleCount")} ${staleCount}`);
+      if (flaggedCount) stats.push(`${text("flaggedCount")} ${flaggedCount}`);
+      const healthBar = element("div", "ml-health", hint(stats.join(" · ")));
+      if (inactiveCount > 0) {
+        const archiveBtn = button(
+          `${text(confirmBatchArchive ? "confirmArchiveInactive" : "archiveInactive")} (${inactiveCount})`,
+          async () => {
+            if (!confirmBatchArchive) {
+              confirmBatchArchive = true;
+              showList();
+              return;
+            }
+            return change({ action: "archiveInactive", lastSeq: room.lastSeq ?? 0 });
+          },
+          confirmBatchArchive ? "ml-danger" : "",
+        );
+        healthBar.append(archiveBtn);
+      }
+      main.append(healthBar);
+    }
     if (!visible.length)
       main.append(
         hint(archived ? text("archive") + " · 0" : text(isGroup() ? "emptyGroup" : "empty")),
       );
     const articles = visible.map(renderItem);
-    if (visible.length || filterKind || filterText) main.append(filters(articles));
+    if (visible.length || filterKind || filterText || filterHealth) main.append(filters(articles));
     main.append(...articles);
     if (visible.length)
       tools.append(
@@ -403,6 +556,18 @@ export function mount(root, api) {
       learning ? learningKind : filterKind,
       text("kind"),
     );
+    const hasInactive = !learning && !archived && articles.some((article) => article.dataset.active === "false");
+    const health = hasInactive
+      ? choice(
+          [
+            ["", text("allHealth")],
+            ["active", text("activeOnly")],
+            ["inactive", text("inactiveOnly")],
+          ],
+          filterHealth,
+          text("health"),
+        )
+      : null;
     const query = field(text(learning ? "learningFilter" : "filter"), 200, learning ? learningText : filterText);
     query.type = "search";
     const summary = hint("");
@@ -414,12 +579,20 @@ export function mount(root, api) {
       } else {
         filterKind = kind.value;
         filterText = query.value;
+        filterHealth = health ? health.value : "";
       }
       const terms = searchTerms(query.value);
-      for (const article of articles)
+      for (const article of articles) {
+        const healthMismatch =
+          health && health.value
+            ? (health.value === "active" && article.dataset.active !== "true") ||
+              (health.value === "inactive" && article.dataset.active !== "false")
+            : false;
         article.hidden =
           Boolean(kind.value && article.dataset.kind !== kind.value) ||
+          healthMismatch ||
           !matchesTerms([article.dataset.text], terms);
+      }
       const shown = articles.filter((article) => !article.hidden).length;
       summary.textContent =
         shown === articles.length
@@ -427,9 +600,16 @@ export function mount(root, api) {
           : `${text(shown ? "showing" : learning ? "noLearningMatch" : "noMatch")}${shown ? ` ${shown} / ${articles.length}` : ""}`;
     };
     kind.onchange = apply;
+    if (health) health.onchange = apply;
     query.oninput = apply;
+    query.onkeydown = (event) => {
+      if (!event.isComposing && event.key === "Escape" && query.value) {
+        query.value = "";
+        apply();
+      }
+    };
     apply();
-    return element("div", "ml-filter", kind, query, summary);
+    return element("div", health ? "ml-filter ml-filter-3" : "ml-filter", kind, ...(health ? [health] : []), query, summary);
   }
 
   const inboxBack = () => action("back", inbox);
@@ -499,12 +679,19 @@ export function mount(root, api) {
     const source = field(text("source"), 256);
     const pattern = field(text("patternKey"), 100);
     const summary = field(text("summary"), 500, "", true);
+    const guard = secretGuard([summary, source]);
+    summary.oninput = guard.sync;
+    source.oninput = guard.sync;
     const save = () => record([
       { kind: kind.value, source: source.value, pattern: pattern.value, text: summary.value },
     ]);
+    summary.onkeydown = (event) => {
+      if (!event.isComposing && !busy && event.key === "Enter" && (event.metaKey || event.ctrlKey))
+        void run(save);
+    };
     main.replaceChildren(
       row(inboxBack(), heading(`${name(library())} · ${text("record")}`)),
-      hint(text("sourceHint")), kind, source, pattern, summary,
+      hint(text("sourceHint")), kind, source, pattern, summary, guard.node,
       row(action("enqueue", save, "ml-primary")),
     );
     source.focus();
@@ -552,6 +739,9 @@ export function mount(root, api) {
     );
     const conclusion = field(text("conclusion"), 500, memory?.text, true);
     const note = field(text("note"), 300);
+    const guard = secretGuard([conclusion, note]);
+    conclusion.oninput = guard.sync;
+    note.oninput = guard.sync;
     const recovery = draftRecovery(
       () => [markdown({ kind: type.value, text: conclusion.value }), note.value].filter(Boolean).join("\n\n"),
       async () => {
@@ -568,8 +758,13 @@ export function mount(root, api) {
       await inbox();
       return "ignored";
     });
+    conclusion.onkeydown = (event) => {
+      if (!event.isComposing && !busy && event.key === "Enter" && (event.metaKey || event.ctrlKey))
+        void run(promote);
+    };
     main.append(
       heading(text("decide")), hint(text("decisionHint")), type, conclusion, note,
+      guard.node,
       recovery.node,
       row(action(memory ? "revise" : "promote", promote, "ml-primary"), action("ignore", ignore)),
     );
@@ -601,6 +796,24 @@ export function mount(root, api) {
         ),
       ),
     );
+    const pasted = field(text("pasteExtract"), 65536, "", true);
+    main.append(
+      heading(text("pasteExtract")),
+      hint(text("pasteExtractHint")),
+      pasted,
+      row(
+        action("extractText", async () => {
+          if (!pasted.value.trim()) throw new Error("invalid");
+          const entries = await invoke("review", {
+            scope: selected,
+            text: pasted.value,
+            occurrences,
+          });
+          if (!entries.length) return "none";
+          candidates(entries, occurrences);
+        }),
+      ),
+    );
     if (!occurrences && room.members?.length) {
       const people = room.members.map((member) => [
         member.memberId,
@@ -627,6 +840,9 @@ export function mount(root, api) {
     if (queue) main.append(hint(text("inboxHint")));
     const chosen = new Set();
     const boxes = [];
+    const riskyFlags = entries.map((entry) => hasSecrets(entry.text));
+    const safeCount = riskyFlags.filter((risky) => !risky).length;
+    if (riskyFlags.some(Boolean)) main.append(hint(text("secretCandidatesHint")));
     const saveKey = queue ? "enqueue" : "accept";
     const save = action(
       saveKey,
@@ -635,16 +851,19 @@ export function mount(root, api) {
     );
     const all = element("input", "");
     all.type = "checkbox";
+    const selectable = safeCount > 0 ? entries.filter((_, index) => !riskyFlags[index]) : entries;
     const sync = () => {
       save.disabled = !chosen.size;
       save.textContent = `${text(saveKey)}${chosen.size ? ` (${chosen.size})` : ""}`;
-      all.checked = chosen.size === entries.length;
-      all.indeterminate = chosen.size > 0 && !all.checked;
+      const allSelected = selectable.length > 0 && selectable.every((entry) => chosen.has(entry));
+      all.checked = allSelected;
+      all.indeterminate = chosen.size > 0 && !allSelected;
     };
     all.onchange = () => {
       for (const [index, box] of boxes.entries()) {
-        box.checked = all.checked;
-        if (all.checked) chosen.add(entries[index]);
+        const shouldCheck = all.checked && (!riskyFlags[index] || safeCount === 0);
+        box.checked = shouldCheck;
+        if (shouldCheck) chosen.add(entries[index]);
         else chosen.delete(entries[index]);
       }
       sync();
@@ -652,7 +871,7 @@ export function mount(root, api) {
     main.append(
       element("label", "ml-candidate ml-all", all, element("span", "", text("selectAll"))),
     );
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
       const check = element("input", "");
       check.type = "checkbox";
       boxes.push(check);
@@ -666,8 +885,13 @@ export function mount(root, api) {
           "label",
           "ml-candidate",
           check,
-          element("span", "", [text(entry.kind), queue ? sourceLabel(entry) : `#${entry.seq}`,
-            entry.pattern, entry.text].filter(Boolean).join(" · ")),
+          element("span", "", [
+            riskyFlags[index] ? `⚠ ${text("secretTag")}` : "",
+            text(entry.kind),
+            queue ? sourceLabel(entry) : `#${entry.seq}`,
+            entry.pattern,
+            entry.text,
+          ].filter(Boolean).join(" · ")),
         ),
       );
     }
@@ -683,18 +907,49 @@ export function mount(root, api) {
       hint(text("restoreHint")),
     );
     if (!versions.length) main.append(hint(text("initial")));
-    for (const entry of versions) {
+    for (const [index, entry] of versions.entries()) {
       const date = new Date(entry.updated).toLocaleString(chinese ? "zh-CN" : "en");
       const label = `v${entry.version} · ${date} · ${text(entry.action === "restore" ? "restoreVersion" : entry.action)} · ${entry.count}`;
+      const previous = versions[index + 1];
       main.append(
         button(
           label,
           async () => {
-            const items = await invoke("history", { scope: selected, version: entry.version });
+            const [items, prevItems] = await Promise.all([
+              invoke("history", { scope: selected, version: entry.version }),
+              previous ? invoke("history", { scope: selected, version: previous.version }) : Promise.resolve(null),
+            ]);
             main.replaceChildren(
               row(action("back", history), heading(label)),
               hint(text("restoreHint")),
             );
+            if (prevItems) {
+              const delta = diffSnapshots(prevItems, items);
+              const summary = [
+                delta.added.length ? `+${delta.added.length} ${text("diffAdded")}` : "",
+                delta.changed.length ? `~${delta.changed.length} ${text("diffChanged")}` : "",
+                delta.removed.length ? `-${delta.removed.length} ${text("diffRemoved")}` : "",
+              ].filter(Boolean);
+              const diffBox = element(
+                "div",
+                "ml-diff",
+                heading(text("diffTitle")),
+                hint(summary.length ? summary.join(" · ") : text("diffEmpty")),
+              );
+              for (const item of delta.added)
+                diffBox.append(element("p", "ml-diff-add", `+ [${text(item.kind)}] ${item.text}`));
+              for (const changeItem of delta.changed)
+                diffBox.append(
+                  element(
+                    "p",
+                    "ml-diff-mod",
+                    `~ [${text(changeItem.after.kind)}] ${changeItem.after.text}`,
+                  ),
+                );
+              for (const item of delta.removed)
+                diffBox.append(element("p", "ml-diff-del", `- [${text(item.kind)}] ${item.text}`));
+              main.append(diffBox);
+            }
             if (entry.version < current.version)
               main.append(
                 row(
@@ -725,22 +980,59 @@ export function mount(root, api) {
     if (!remove && plan.shown < plan.total) main.append(hint(text("truncated")));
     main.append(element("pre", "ml-preview", plan.next || text("clear")));
     if (!plan.changed) return "unchanged";
-    main.append(
-      row(
-        action(
-          remove || !plan.shown ? "removeConfirm" : "apply",
-          async () => {
-            await plan.publish();
-            showList();
-            return "published";
-          },
-          "ml-primary",
-        ),
-        action("cancel", showList),
-      ),
+    const applyBtn = action(
+      remove || !plan.shown ? "removeConfirm" : "apply",
+      async () => {
+        await plan.publish();
+        showList();
+        return "published";
+      },
+      "ml-primary",
     );
+    if (!remove && plan.secretCount > 0) {
+      const confirmSecret = element("input", "");
+      confirmSecret.type = "checkbox";
+      applyBtn.disabled = true;
+      confirmSecret.onchange = () => {
+        applyBtn.disabled = !confirmSecret.checked;
+      };
+      main.append(
+        element(
+          "div",
+          "ml-warning",
+          hint(`${text("secretPublishWarning")} (${plan.secretCount})`),
+          element("label", "ml-candidate ml-all", confirmSecret, element("span", "", text("secretPublishConfirm"))),
+        ),
+      );
+    }
+    main.append(row(applyBtn, action("cancel", showList)));
   }
 
+  const applyColorScheme = (scheme) => {
+    if (scheme === "dark" || scheme === "light") {
+      shell.dataset.colorScheme = scheme;
+      if (shell.style) shell.style.colorScheme = scheme;
+    }
+  };
+  applyColorScheme(api.colorScheme);
+  const stopScheme = api.onColorSchemeChange?.(applyColorScheme) ?? (() => {});
+  let groupRefreshTimer;
+  const stopGroups =
+    api.threads?.watchGroups?.(() => {
+      if (busy || api.signal.aborted) return;
+      clearTimeout(groupRefreshTimer);
+      groupRefreshTimer = setTimeout(() => {
+        if (busy || api.signal.aborted) return;
+        void groups
+          .list()
+          .then((rooms) => {
+            if (api.signal.aborted) return;
+            for (const room of rooms) libraries.set(room.scope, room);
+            if (!busy) drawNavigation();
+          })
+          .catch(() => {});
+      }, 150);
+    }) ?? (() => {});
   const stop = api.onLocaleChange((locale) => {
     chinese = locale.startsWith("zh");
     if (current && !busy) {
@@ -751,6 +1043,9 @@ export function mount(root, api) {
   navigation.append(action("refresh", refresh));
   void run(refresh);
   return () => {
+    clearTimeout(groupRefreshTimer);
+    stopGroups();
+    stopScheme();
     stop();
     root.replaceChildren();
   };
