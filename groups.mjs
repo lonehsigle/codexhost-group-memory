@@ -35,17 +35,30 @@ export function createGroups(api, invoke) {
   async function list() {
     const { rooms } = await request("list", {});
     return rooms
-      .filter((room) => !room.remote && /^[a-f0-9-]{36}$/iu.test(room.roomId))
+      .filter(
+        (room) =>
+          !room.remote &&
+          typeof room.roomId === "string" &&
+          !room.roomId.startsWith("remote:") &&
+          /^[a-f0-9-]{36}$/iu.test(room.roomId),
+      )
       .map((room) => ({
         roomId: room.roomId,
         scope: `group:${room.roomId}`,
         title: room.title,
         lastSeq: room.lastSeq ?? 0,
-        members: (room.members ?? []).filter(
-          (member) =>
-            member.status === "active" &&
-            (room.mode !== "workbench" || member.memberId === room.leaderMemberId),
-        ),
+        members: (room.members ?? [])
+          .filter(
+            (member) =>
+              member.status === "active" &&
+              member.remote?.online !== false &&
+              (room.mode !== "workbench" || member.memberId === room.leaderMemberId),
+          )
+          .map((member) => ({
+            ...member,
+            isLeader: Boolean(room.leaderMemberId && member.memberId === room.leaderMemberId),
+          }))
+          .sort((left, right) => Number(right.isLeader) - Number(left.isLeader)),
       }));
   }
 
@@ -53,12 +66,14 @@ export function createGroups(api, invoke) {
     const { roomId, scope } = room;
     const result = await request("messages/read", { roomId, limit: 50 });
     ensure(result.roomId === roomId);
-    room.lastSeq = result.totalSeq;
+    room.lastSeq = result.totalSeq ?? room.lastSeq ?? 0;
     const messages = result.messages
       .filter(
         (message) =>
           message.roomId === roomId &&
           (message.channel ?? "public") === "public" &&
+          message.private !== true &&
+          !(Array.isArray(message.visibleToMemberIds) && message.visibleToMemberIds.length > 0) &&
           message.senderType !== "system",
       )
       .map(({ seq, content, senderType }) => ({ seq, roomId, content, senderType }));
@@ -77,10 +92,14 @@ export function createGroups(api, invoke) {
       content,
       targetMemberIds: [memberId],
     });
-    ensure(
-      result.message?.roomId === room.roomId && result.awakenedMemberIds?.includes(memberId),
-      "notAwake",
-    );
+    ensure(result.message?.roomId === room.roomId, "notAwake");
+    if (result.awakenedMemberIds?.includes(memberId)) return "sent";
+    if (
+      Array.isArray(result.room?.pendingWakes) &&
+      result.room.pendingWakes.some((wake) => wake?.memberId === memberId)
+    )
+      return "sentQueued";
+    throw new Error("notAwake");
   }
 
   async function preview(room, version, chinese, remove) {
@@ -92,17 +111,22 @@ export function createGroups(api, invoke) {
         ? request("status", { roomId })
         : request("get", { roomId, beforeSeq: 1, limit: 1 }).then((result) => result.room),
     ]);
+    const lastSeq = Number.isSafeInteger(details?.lastSeq) ? details.lastSeq : details?.totalSeq;
     ensure(
       current.roomId === roomId &&
         Number.isSafeInteger(current.memoryVersion) &&
         typeof current.content === "string" &&
         details?.roomId === roomId &&
-        Number.isSafeInteger(details.lastSeq),
+        Number.isSafeInteger(lastSeq),
     );
     const limit =
-      details.memoryMaxBytes ??
-      (desktop ? Math.max(4096, new TextEncoder().encode(current.content).length) : 4096);
-    const { lastSeq } = details;
+      Number.isInteger(details.memoryMaxBytes) &&
+      details.memoryMaxBytes >= 1024 &&
+      details.memoryMaxBytes <= 262144
+        ? details.memoryMaxBytes
+        : desktop
+          ? Math.min(262144, Math.max(4096, new TextEncoder().encode(current.content).length))
+          : 4096;
     room.lastSeq = lastSeq;
     const params = { scope, version, lastSeq, limit, chinese, remove, content: current.content };
     const plan = await invoke("preview", params);

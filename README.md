@@ -4,6 +4,20 @@
 
 独立的 codexhost 插件（`group-memory`）。保留 PR #1766 的分类型记忆、反馈排序和衰减思路；使用 `page` 和 `backend`，不修改 Host 核心或 Harness。Desktop 与 Web 共用同一个 Host 的记忆库。
 
+## 1.4.1 更新
+
+1.4.1 全面适配最新版 CodexHost（v0.49.0+）的群聊协议、CLI 子命令与隐私边界变更：
+
+- **修复 Desktop 群发布预览 CLI 兼容性**：新版 CodexHost CLI 已移除 `group status` 子命令，`cli.mjs` 改用现役 `codexhost group read <roomId> --limit 1 --format json` 并规范化 `totalSeq` 为 `lastSeq`，解决 Desktop 端点击「发布预览」报 CLI 不可用的问题。
+- **拦截群内私聊悄悄话**：在前端 `groups.mjs` 与后端 `engine.mjs` 双重拦截新版 `visibleToMemberIds` / `private: true` 群内私聊消息，确保私密悄悄话绝不会被提炼进记忆库。
+- **适配新版消息注释与静默回复**：提炼候选时自动剥离前导 `<response-annotations>...</response-annotations>` 引用注释块，并跳过纯 `[[NO_REPLY]]` 静默回复，避免把引用片段或系统标记误提炼为记忆。
+- **适配 Leader Mode、忙碌排队唤醒与远端成员**：自动将群领队（`leaderMemberId`）排到复盘下拉首位并标注「领队 / Leader」，过滤离线远端成员；邀请成员复盘时若成员正忙并进入 `pendingWakes` 队列，返回明确的排队提示而非误报未唤醒。
+- **增强 CLI 发现与新版 `thread://` 链接解析**：优先读取 `CODEXHOST_CLI_PATH` 环境变量并补充 Linux 常见安装路径；支持 `thread://<id>?hostId=local` 查询参数，并明确拒绝远端 `hostId` 与 `remote:` / `remote-control:` / `web-remote:` 远端会话。
+
+### 1.4.1 Summary
+
+Version 1.4.1 updates compatibility for CodexHost v0.49.0+: replaces the removed `group status` CLI call with `group read --limit 1` for Desktop publish previews, blocks private group whispers (`visibleToMemberIds` / `private: true`) in both group review and extraction, strips leading `<response-annotations>` blocks and skips `[[NO_REPLY]]` messages, highlights the group leader (`leaderMemberId`), filters offline remote members, handles queued busy-member wakes (`pendingWakes`), prefers `CODEXHOST_CLI_PATH`, and validates `thread://<id>?hostId=...` links.
+
 ## 1.4.0 更新
 
 1.4.0 结合开源社区 Agent 记忆与 CodexHost 生态实践，重点增强凭据防泄露、相关性检索、记忆健康生命周期、跨库流转与版本可观测性。正式安装包为 Release 中的 `group-memory.zip`，自行构建时运行 `npm run pack`，再通过「导入插件」选择 `dist/group-memory.zip`。
@@ -81,9 +95,9 @@ Version 1.3.0 preserves content age across feedback, pin and archive operations.
 - 条目与最近 50 个本地版本保存在 `$CODEXHOST_DATA_DIR/host-extension-data/group-memory/memory.sqlite`，每库最多 500 条。恢复会新建本地版本；要同步恢复后的内容，需重新预览并发布。删除条目不会抹除已有快照。
 - 学习记录单独保存在同一数据库的 `learning_events` 表，按库隔离。本库学习页的检索包含已处理来源和备注，跨库搜索、记忆导出与群发布仍只使用正式记忆。恢复快照、删除正式记忆或旧版本过期都不会清除学习记录及其处理历史。不要在来源、摘要、备注或结论中填写敏感内容。插件不读取 `.learnings/` 目录，不改写原文件。冲突恢复的「复制草稿」会按用户操作复制结论及所填处理备注，请在粘贴前检查。
 - 群聊库的提炼操作也只写本机。共享时仍须另行「发布预览」并「确认发布到群聊」。插件段落只使用符合发布条件的记忆类型与正文，来源、关联键、摘要和处理备注不会自动进入群文档。
-- 不自动扫描或注入普通会话，不向第三方记忆服务发送内容，不提炼群后台频道或系统消息。不支持远程群。不要发布密钥或不适合全群看到的内容。
+- 不自动扫描或注入普通会话，不向第三方记忆服务发送内容，不提炼群后台频道、群内私聊悄悄话（`visibleToMemberIds` / `private`）或系统消息。不支持远程群和远端会话。不要发布密钥或不适合全群看到的内容。
 - 禁用或卸载不会撤回已发布的群记忆。可先从对应群库预览并确认「移除插件段落」，或在群共享记忆里手工删除。卸载时如选择删除扩展数据，本地条目和历史版本一并删除。
-- 普通会话按需提炼、官方 Codex Desktop 的群读写都依赖同机 `codexhost` CLI 和 Host 外部监听，群发布需要本机 CLI 的写权限。非默认安装位置需确保 Host 的 `PATH` 能找到 CLI。官方 Desktop 的 CLI 暂不提供群容量给插件，预览按 4 KiB 或当前文档大小（取较大者）估算，最终由 Host 校验；邀请成员复盘请使用 Web。
+- 普通会话按需提炼、官方 Codex Desktop 的群读写都依赖同机 `codexhost` CLI 和 Host 外部监听，群发布需要本机 CLI 的写权限。插件优先使用 `CODEXHOST_CLI_PATH` 环境变量，非默认安装位置需确保该变量或 Host 的 `PATH` 能找到 CLI。官方 Desktop 的 CLI 暂不提供群容量给插件，预览按 4 KiB 或当前文档大小（取较大者，上限 256 KiB）估算，最终由 Host 校验；邀请成员复盘请使用 Web。
 
 ## 开发和打包
 

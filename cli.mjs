@@ -4,6 +4,8 @@ import { basename, dirname, join } from "node:path";
 import { check } from "./engine.mjs";
 
 function launcher() {
+  const configured = process.env.CODEXHOST_CLI_PATH?.trim();
+  if (configured && existsSync(configured)) return configured;
   const installed =
     process.platform === "darwin"
       ? [
@@ -14,7 +16,12 @@ function launcher() {
         ]
       : process.platform === "win32" && process.env.LOCALAPPDATA
         ? [join(process.env.LOCALAPPDATA, "Programs", "codexhost", "bin", "codexhost.exe")]
-        : [];
+        : process.platform === "linux"
+          ? [
+              "/usr/local/bin/codexhost",
+              ...(process.env.HOME ? [join(process.env.HOME, ".local/bin/codexhost")] : []),
+            ]
+          : [];
   return installed.find((path) => existsSync(path)) ?? "codexhost";
 }
 
@@ -33,7 +40,7 @@ function run(dataDir, args, input = "") {
       options,
       (error, output, stderr) => {
         if (error) {
-          const code = /CONFLICT/u.test(stderr)
+          const code = /CONFLICT|version mismatch/iu.test(stderr)
             ? "conflict"
             : /UTF-8 bytes/u.test(stderr)
               ? "full"
@@ -55,9 +62,24 @@ function run(dataDir, args, input = "") {
 
 export function threadId(raw) {
   check(typeof raw === "string", "thread");
-  const id = raw.trim().replace(/^(?:codex:\/\/threads\/|thread:\/\/)/u, "");
-  check(/^[\w][\w.:-]{0,255}$/u.test(id) && !id.startsWith("web-remote:"), "thread");
-  return id;
+  const trimmed = raw.trim();
+  const linked = /^(?:codex:\/\/threads\/|thread:\/\/)/u.test(trimmed);
+  let body = linked ? trimmed.replace(/^(?:codex:\/\/threads\/|thread:\/\/)/u, "") : trimmed;
+  if (linked) {
+    const queryIndex = body.indexOf("?");
+    if (queryIndex !== -1) {
+      const params = new URLSearchParams(body.slice(queryIndex + 1));
+      const hostId = params.get("hostId");
+      check(!hostId || hostId === "local", "thread");
+      body = body.slice(0, queryIndex);
+    }
+  }
+  check(
+    /^[\w][\w.:-]{0,255}$/u.test(body) &&
+      !/^(?:web-remote:|remote-control:|remote:)/u.test(body),
+    "thread",
+  );
+  return body;
 }
 
 export async function readThread(dataDir, raw) {
@@ -76,7 +98,16 @@ export async function readThread(dataDir, raw) {
 export async function groupCli(dataDir, { action, roomId, content, expectedVersion }) {
   if (action === "list") return run(dataDir, ["group", "list"]);
   check(typeof roomId === "string" && /^[a-f0-9-]{36}$/iu.test(roomId) && !roomId.startsWith("-"));
-  if (action === "status") return run(dataDir, ["group", "status", roomId]);
+  if (action === "status") {
+    const result = await run(dataDir, ["group", "read", roomId, "--limit", "1"]);
+    const lastSeq = Number.isSafeInteger(result?.lastSeq)
+      ? result.lastSeq
+      : Number.isSafeInteger(result?.totalSeq)
+        ? result.totalSeq
+        : undefined;
+    check(result?.roomId === roomId && Number.isSafeInteger(lastSeq), "cli");
+    return { ...result, roomId: result.roomId, lastSeq };
+  }
   if (action === "messages/read") return run(dataDir, ["group", "read", roomId, "--limit", "50"]);
   if (action === "memory/read") return run(dataDir, ["group", "memory", "read", roomId]);
   check(

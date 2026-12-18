@@ -47,6 +47,10 @@ export function rank(items, lastSeq, now = Date.now()) {
     .sort((left, right) => right.salience - left.salience || right.updated - left.updated);
 }
 
+function stripAnnotations(content) {
+  return content.replace(/^\s*<response-annotations>[\s\S]*?<\/response-annotations>\s*/u, "");
+}
+
 export function extract(messages, items, occurrences = false) {
   const seen = new Set(occurrences ? [] : items.map((item) => item.text.toLowerCase()));
   const results = [];
@@ -54,12 +58,16 @@ export function extract(messages, items, occurrences = false) {
     if (message.senderType !== "agent" && message.senderType !== "user") continue;
     if (
       (message.channel ?? "public") !== "public" ||
-      typeof message.content !== "string" ||
-      message.content.startsWith("[Memory review]")
+      message.private === true ||
+      (Array.isArray(message.visibleToMemberIds) && message.visibleToMemberIds.length > 0) ||
+      typeof message.content !== "string"
     )
       continue;
+    const body = stripAnnotations(message.content);
+    if (!body.trim() || body.startsWith("[Memory review]") || body.trim() === "[[NO_REPLY]]")
+      continue;
     let fence = "";
-    for (const line of message.content.split(/\r?\n/u)) {
+    for (const line of body.split(/\r?\n/u)) {
       const opener = line.match(/^\s*(`{3,}|~{3,})(.*)$/u);
       if (opener) {
         if (!fence) fence = opener[1];

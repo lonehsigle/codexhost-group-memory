@@ -817,7 +817,7 @@ export function mount(root, api) {
     if (!occurrences && room.members?.length) {
       const people = room.members.map((member) => [
         member.memberId,
-        `${member.displayName} (@${member.handle})`,
+        `${member.displayName} (@${member.handle})${member.isLeader ? ` · ${text("leaderTag")}` : ""}`,
       ]);
       const member = choice(people, people[0][0], text("reflect"));
       main.append(
@@ -825,10 +825,7 @@ export function mount(root, api) {
         hint(text("cost")),
         member,
         row(
-          action("send", async () => {
-            await groups.reflect(room, member.value, chinese);
-            return "sent";
-          }),
+          action("send", async () => (await groups.reflect(room, member.value, chinese)) ?? "sent"),
         ),
       );
     }

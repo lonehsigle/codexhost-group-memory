@@ -212,6 +212,7 @@ const copy = {
     "Use the local CLI to read user messages and final replies from the last 10 turns. Only checked entries are saved.",
   ],
   reflect: ["邀请成员复盘", "Ask a member to reflect"],
+  leaderTag: ["领队", "Leader"],
   cost: [
     "会向群聊发送一条公开请求，可能消耗模型额度。成员回复后，再点「提取候选」。",
     "This posts a public request and may use model credits. After the reply, choose Find candidates.",
@@ -220,6 +221,10 @@ const copy = {
   sent: [
     "请求已发送。等成员回复后，再提取候选。",
     "Request sent. Find candidates once the member replies.",
+  ],
+  sentQueued: [
+    "请求已发送并加入成员队列，待其空闲回复后再提取候选。",
+    "Request sent and queued for the busy member. Find candidates once they reply.",
   ],
   candidates: ["确认候选记忆", "Review suggestions"],
   accept: ["保存所选", "Save selected"],
