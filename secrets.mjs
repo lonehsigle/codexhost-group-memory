@@ -46,6 +46,13 @@ const patterns = [
       /(\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|password|passwd)\s*[:=]\s*["']?)(?!\[REDACTED:[a-z_]+\])([a-zA-Z0-9._~+/=-]{12,})(["']?)/giu,
     replace: "$1[REDACTED:assigned_secret]$3",
   },
+  {
+    // Answered member questions: "Enter the API key → value". Prose answers have spaces or no digit.
+    type: "answered_secret",
+    regex:
+      /((?:api[ _-]?key|token|secret|password|passwd|密码|口令|密钥|令牌)[^→\n]{0,200}→\s*)(?!\[REDACTED:)(?=[\x21-\x7e]*\d)([\x21-\x7e]{8,})(?=\s*$)/gimu,
+    replace: "$1[REDACTED:answered_secret]",
+  },
 ];
 
 export function detectSecrets(text) {

@@ -47,13 +47,57 @@ export function rank(items, lastSeq, now = Date.now()) {
     .sort((left, right) => right.salience - left.salience || right.updated - left.updated);
 }
 
+// Quoted selections travel as a prefix block: heading, guidance, JSON payload, request header.
+// The JSON may quote the closing tag, so a multi-line block only ends on a line of its own.
 function stripAnnotations(content) {
-  return content.replace(/^\s*<response-annotations>[\s\S]*?<\/response-annotations>\s*/u, "");
+  return content.replace(
+    /^\s*(?:# Response annotations:[\s\S]*?\n)?<response-annotations>(?:\r?\n[\s\S]*?\r?\n<\/response-annotations>|[^\r\n]*?<\/response-annotations>)(?:\s*## My request(?: for Codex)?:[ \t]*(?=\r?\n|$))?/u,
+    "",
+  );
+}
+
+/** Wake envelope injected into a member Thread: shared memory, roster and other members' messages. */
+export const isGroupEnvelope = (text) =>
+  typeof text === "string" && /^\s*<codexhost_group\s/u.test(text);
+export const isPrivateEnvelope = (text) => /<msg\s[^>]*\sprivate="true"/u.test(text);
+
+// CodexHost 0.52+ records answered member questions as `interactionAnswer` on a user message.
+// Answers are never shortened; only a long prompt is, so the pair fits one memory entry.
+function answeredQuestions({ items }) {
+  if (!Array.isArray(items)) return [];
+  const results = [];
+  for (const item of items) {
+    if (typeof item?.prompt !== "string" || !Array.isArray(item.answers)) continue;
+    const answer = item.answers.filter((value) => typeof value === "string" && value.trim()).join("、");
+    const room = 500 - answer.length - 3;
+    const prompt = item.prompt.replace(/\s+/gu, " ").trim();
+    if (!answer || !prompt || room < Math.min(prompt.length, 20)) continue;
+    const short =
+      prompt.length <= room
+        ? prompt
+        : `${prompt.slice(0, room - 1).replace(/[\ud800-\udbff]$/u, "")}…`;
+    results.push(`${short} → ${answer}`);
+  }
+  return results;
 }
 
 export function extract(messages, items, occurrences = false) {
   const seen = new Set(occurrences ? [] : items.map((item) => item.text.toLowerCase()));
   const results = [];
+  const add = (kind, value, seq) => {
+    const text = value.replace(/\s+/gu, " ").trim();
+    const key = occurrences ? `${seq}:${kind}:${text.toLowerCase()}` : text.toLowerCase();
+    if (
+      !text ||
+      text.length > 500 ||
+      text.includes(marker) ||
+      /[\u0000-\u001f]/u.test(text) ||
+      seen.has(key)
+    )
+      return;
+    seen.add(key);
+    results.push({ kind, text, seq });
+  };
   for (const message of [...messages].sort((left, right) => right.seq - left.seq)) {
     if (message.senderType !== "agent" && message.senderType !== "user") continue;
     if (
@@ -63,7 +107,16 @@ export function extract(messages, items, occurrences = false) {
       typeof message.content !== "string"
     )
       continue;
-    const body = stripAnnotations(message.content);
+    if (isGroupEnvelope(message.content)) continue;
+    if (message.interactionAnswer) {
+      // `content` is a plain-text copy of the same answers.
+      for (const text of answeredQuestions(message.interactionAnswer)) {
+        add("decision", text, message.seq);
+        if (results.length === 50) return results;
+      }
+      continue;
+    }
+    const body = stripAnnotations(message.content).replace(/^(?:[ \t]*\r?\n)+/u, "");
     if (!body.trim() || body.startsWith("[Memory review]") || body.trim() === "[[NO_REPLY]]")
       continue;
     let fence = "";
@@ -81,20 +134,9 @@ export function extract(messages, items, occurrences = false) {
           /^(?:[-*+]\s+|\d+[.)]\s*)?(?:\*\*)?[【\[]?(规则|纠错|决策|错误|经验|状态|建议|rule|correction|decision|error|pattern|state|suggestion)(?:[】\]]\s*[:：]?|(?:\*\*)?[:：])(?:\*\*)?\s*(.+)$/iu,
         );
       if (!match) continue;
-      const text = match[2].replace(/\s+/gu, " ").trim();
       const kind = kinds[match[1]] ?? match[1].toLowerCase();
       if (!occurrences && kind === "suggestion") continue;
-      const key = occurrences ? `${message.seq}:${kind}:${text.toLowerCase()}` : text.toLowerCase();
-      if (
-        !text ||
-        text.length > 500 ||
-        text.includes(marker) ||
-        /[\u0000-\u001f]/u.test(text) ||
-        seen.has(key)
-      )
-        continue;
-      seen.add(key);
-      results.push({ kind, text, seq: message.seq });
+      add(kind, match[2], message.seq);
       if (results.length === 50) return results;
     }
   }

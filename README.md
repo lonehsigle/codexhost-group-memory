@@ -4,6 +4,21 @@
 
 独立的 codexhost 插件（`group-memory`）。保留 PR #1766 的分类型记忆、反馈排序和衰减思路；使用 `page` 和 `backend`，不修改 Host 核心或 Harness。Desktop 与 Web 共用同一个 Host 的记忆库。
 
+## 1.5.0 更新
+
+1.5.0 对照 CodexHost v0.49.0 至 v0.56.1 的扩展、群聊与 CLI 契约做适配。旧数据库无需迁移，也不提高最低宿主版本。
+
+- **修复群成员会话泄漏私聊**：群成员的会话里有宿主注入的群聊上下文，包含群记忆、花名册、他人消息和私聊。旧版从这类会话提炼时，会把其中的私聊和已发布的群记忆列为候选。现在跳过注入内容，并跳过含私聊的整轮对话。
+- **提炼你对成员提问的回答**：新版宿主会把你回答成员提问的结果写入群消息（`interactionAnswer`）。提炼时将「问题 → 回答」列为决策候选，勾选后才保存。被跳过的问题、私聊回答不会列出，过长的问题会截短，答案不截短。
+- **支持编码后的会话链接**：新版宿主生成的 `codex://threads/…` 与 `thread://…` 链接会对会话 ID 做百分号编码，旧版会拒绝或读错。远端会话仍不支持。
+- **CLI 跟随当前宿主**：宿主启动扩展后端时不传入 `CODEXHOST_CLI_PATH`，旧版在非默认安装位置会调用别处的 CLI 或找不到。现在根据运行后端的宿主自带 Node 定位同一安装包内的 CLI。
+- **群聊列表自动更新**：独立页面 API 不提供 `watchGroups`，1.4.0 所述的静默刷新实际没有生效。改为回到页面时刷新群名和新群，有变化才重绘，不打断搜索输入。
+- **其他**：按宿主实际格式剥离消息引用块；「请输入密码 → …」这类回答会标为疑似凭据。
+
+### 1.5.0 Summary
+
+Version 1.5.0 adapts to CodexHost v0.49.0–v0.56.1. Reviewing a group member's thread no longer surfaces whispers or already published shared memory from the injected group context. Your answers to member questions (`interactionAnswer`) are offered as decision candidates. Percent-encoded thread links are decoded, the CLI is resolved from the running Host's own bundle, and group names refresh when you return to the page. Existing databases need no migration.
+
 ## 1.4.1 更新
 
 1.4.1 全面适配最新版 CodexHost（v0.49.0+）的群聊协议、CLI 子命令与隐私边界变更：
@@ -53,7 +68,7 @@ Version 1.3.0 preserves content age across feedback, pin and archive operations.
 
 1. 从 [GitHub Releases](https://github.com/lonehsigle/codexhost-group-memory/releases/latest) 下载 `group-memory.zip`。在 Desktop「设置 → 插件」或 Web「插件 → 插件中心」选择「导入插件」，上传 ZIP。
 2. 打开已启用的「增强记忆库」。可以在全局库、项目库、Agent 库或本机群聊库添加记忆。项目库和 Agent 库由用户命名，不自动绑定工作区或成员。跨库搜索按关键词匹配，条目可以手动复制。
-3. 用「提炼记忆」扫描最近的群公开消息，或输入本机会话 ID，按需读取最近 10 轮对话。插件只提取带 `决策：`、`经验：`、`规则：`、`纠错：`、`错误：`、`状态：` 等标签的行；勾选后才会保存。Web 也可主动邀请群成员按该格式复盘：这会发送公开消息，可能消耗模型额度，不是在后台自动运行。成员回复后，再点「提取候选」。
+3. 用「提炼记忆」扫描最近的群公开消息，或输入本机会话 ID，按需读取最近 10 轮对话。插件只提取带 `决策：`、`经验：`、`规则：`、`纠错：`、`错误：`、`状态：` 等标签的行，以及你在群里对成员提问的回答；勾选后才会保存。Web 也可主动邀请群成员按该格式复盘：这会发送公开消息，可能消耗模型额度，不是在后台自动运行。成员回复后，再点「提取候选」。
 4. 在群聊库用「发布预览」检查将写入群共享记忆的完整文档。确认后，插件只维护自己标记的段落，保留原有笔记；Host 在群成员下次唤醒时提供更新。插件段落若经过手工修改，插件不覆盖；可先在群共享记忆里保留整理后的正文并移除插件标记，再重试。
 
 有记忆的库均可按类型或关键词筛选，「复制为 Markdown」会复制当前可见的条目。学习记录有独立的筛选条件，在本库切换待复核与已复核时保留，切库时重置。候选较多时可「全选」后再取消个别条目。编辑时按 `⌘/Ctrl + Enter` 保存，`Esc` 取消。
@@ -95,9 +110,9 @@ Version 1.3.0 preserves content age across feedback, pin and archive operations.
 - 条目与最近 50 个本地版本保存在 `$CODEXHOST_DATA_DIR/host-extension-data/group-memory/memory.sqlite`，每库最多 500 条。恢复会新建本地版本；要同步恢复后的内容，需重新预览并发布。删除条目不会抹除已有快照。
 - 学习记录单独保存在同一数据库的 `learning_events` 表，按库隔离。本库学习页的检索包含已处理来源和备注，跨库搜索、记忆导出与群发布仍只使用正式记忆。恢复快照、删除正式记忆或旧版本过期都不会清除学习记录及其处理历史。不要在来源、摘要、备注或结论中填写敏感内容。插件不读取 `.learnings/` 目录，不改写原文件。冲突恢复的「复制草稿」会按用户操作复制结论及所填处理备注，请在粘贴前检查。
 - 群聊库的提炼操作也只写本机。共享时仍须另行「发布预览」并「确认发布到群聊」。插件段落只使用符合发布条件的记忆类型与正文，来源、关联键、摘要和处理备注不会自动进入群文档。
-- 不自动扫描或注入普通会话，不向第三方记忆服务发送内容，不提炼群后台频道、群内私聊悄悄话（`visibleToMemberIds` / `private`）或系统消息。不支持远程群和远端会话。不要发布密钥或不适合全群看到的内容。
+- 不自动扫描或注入普通会话，不向第三方记忆服务发送内容，不提炼群后台频道、群内私聊悄悄话（`visibleToMemberIds` / `private`）或系统消息。读取群成员会话时，跳过宿主注入的群聊上下文和含私聊的轮次。不支持远程群和远端会话。不要发布密钥或不适合全群看到的内容。
 - 禁用或卸载不会撤回已发布的群记忆。可先从对应群库预览并确认「移除插件段落」，或在群共享记忆里手工删除。卸载时如选择删除扩展数据，本地条目和历史版本一并删除。
-- 普通会话按需提炼、官方 Codex Desktop 的群读写都依赖同机 `codexhost` CLI 和 Host 外部监听，群发布需要本机 CLI 的写权限。插件优先使用 `CODEXHOST_CLI_PATH` 环境变量，非默认安装位置需确保该变量或 Host 的 `PATH` 能找到 CLI。官方 Desktop 的 CLI 暂不提供群容量给插件，预览按 4 KiB 或当前文档大小（取较大者，上限 256 KiB）估算，最终由 Host 校验；邀请成员复盘请使用 Web。
+- 普通会话按需提炼、官方 Codex Desktop 的群读写都依赖同机 `codexhost` CLI 和 Host 外部监听，群发布需要本机 CLI 的写权限。插件依次尝试 `CODEXHOST_CLI_PATH`（宿主目前不会传入）、当前 Host 安装包内的 CLI、默认安装位置和 `PATH`。官方 Desktop 的 CLI 暂不提供群容量给插件，预览按 4 KiB 或当前文档大小（取较大者，上限 256 KiB）估算，最终由 Host 校验；邀请成员复盘请使用 Web。
 
 ## 开发和打包
 

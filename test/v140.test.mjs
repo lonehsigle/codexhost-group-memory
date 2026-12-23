@@ -240,20 +240,20 @@ test("review supports local pasted Markdown extraction and project reports secre
   assert.equal(parsed[0].source, "LRN-20261217-ABCD");
 });
 
-test("page supports secret redaction, risky candidate skip, cross-library copy, version diff, theme & watchGroups", async (context) => {
+test("page supports secret redaction, risky candidate skip, cross-library copy, version diff, theme & group refresh on return", async (context) => {
   const { call, value } = setupBackend(context);
   const roomId = "00000000-0000-0000-0000-000000000000";
   const groupScope = `group:${roomId}`;
   const originalDocument = globalThis.document;
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  globalThis.document = { createElement };
+  const page = new EventTarget();
+  globalThis.document = Object.assign(page, { createElement, visibilityState: "visible" });
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: { clipboard: { writeText: async () => {} } },
   });
 
   let schemeListener;
-  let watchGroupsListener;
   let roomTitle = "Dev Room";
   const published = [];
   const root = createElement("root");
@@ -267,12 +267,6 @@ test("page supports secret redaction, risky candidate skip, cross-library copy, 
       return () => {};
     },
     onLocaleChange: () => () => {},
-    threads: {
-      watchGroups: (fn) => {
-        watchGroupsListener = fn;
-        return () => {};
-      },
-    },
     backend: {
       async invoke(method, params) {
         if (method === "group") {
@@ -372,9 +366,22 @@ test("page supports secret redaction, risky candidate skip, cross-library copy, 
   await publishBtn.onclick();
   assert.equal(published.length, 1);
 
-  // watchGroups refreshes sidebar room title silently.
+  // Returning to the page picks up renamed rooms, but only redraws the sidebar when something changed.
+  const search = () => field("搜索所有记忆库");
+  const returnToPage = async () => {
+    page.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 220));
+  };
+  const before = search();
+  await returnToPage();
+  assert.equal(search(), before);
   roomTitle = "Dev Room Renamed";
-  watchGroupsListener();
-  await new Promise((resolve) => setTimeout(resolve, 220));
+  await returnToPage();
+  assert.notEqual(search(), before);
   assert.ok(nodes(root).some((node) => node.tag === "button" && node.textContent === "Dev Room Renamed"));
+
+  roomTitle = "Renamed after leaving";
+  stop();
+  await returnToPage();
+  assert.equal(root.children.length, 0);
 });

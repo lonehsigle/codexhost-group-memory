@@ -103,13 +103,19 @@ export function mount(root, api) {
     return select;
   }
 
+  // The Desktop CLI list has no lastSeq; keep the one learned from a review or preview.
+  const withKnownSeq = (room) => ({
+    ...room,
+    lastSeq: Math.max(room.lastSeq, libraries.get(room.scope)?.lastSeq ?? 0),
+  });
+
   async function refresh() {
     const saved = await invoke("scopes");
     const next = new Map([["global", { scope: "global", title: text("global") }]]);
     for (const entry of saved) next.set(entry.scope, entry);
     connectionError = "";
     try {
-      for (const room of await groups.list()) next.set(room.scope, room);
+      for (const room of await groups.list()) next.set(room.scope, withKnownSeq(room));
     } catch (error) {
       connectionError = error.message === "cli" ? "cli" : "unavailable";
     }
@@ -1013,23 +1019,32 @@ export function mount(root, api) {
   };
   applyColorScheme(api.colorScheme);
   const stopScheme = api.onColorSchemeChange?.(applyColorScheme) ?? (() => {});
+  // The page API has no group subscription, so pick up new and renamed rooms when the user returns.
   let groupRefreshTimer;
-  const stopGroups =
-    api.threads?.watchGroups?.(() => {
-      if (busy || api.signal.aborted) return;
-      clearTimeout(groupRefreshTimer);
-      groupRefreshTimer = setTimeout(() => {
+  const refreshGroups = () => {
+    clearTimeout(groupRefreshTimer);
+    if (document.visibilityState === "hidden") return;
+    groupRefreshTimer = setTimeout(async () => {
+      if (busy || !current || api.signal.aborted) return;
+      try {
+        const rooms = await groups.list();
         if (busy || api.signal.aborted) return;
-        void groups
-          .list()
-          .then((rooms) => {
-            if (api.signal.aborted) return;
-            for (const room of rooms) libraries.set(room.scope, room);
-            if (!busy) drawNavigation();
-          })
-          .catch(() => {});
-      }, 150);
-    }) ?? (() => {});
+        const stale =
+          connectionError ||
+          rooms.some(({ scope, title, roomId }) => {
+            const known = libraries.get(scope);
+            return known?.title !== title || known.roomId !== roomId;
+          });
+        connectionError = "";
+        for (const room of rooms) libraries.set(room.scope, withKnownSeq(room));
+        // Redrawing drops focus from the search box, so only do it for a visible change.
+        if (stale) drawNavigation();
+      } catch {
+        // Keep the last known list; the Refresh button reports connection errors.
+      }
+    }, 150);
+  };
+  document.addEventListener("visibilitychange", refreshGroups);
   const stop = api.onLocaleChange((locale) => {
     chinese = locale.startsWith("zh");
     if (current && !busy) {
@@ -1041,7 +1056,7 @@ export function mount(root, api) {
   void run(refresh);
   return () => {
     clearTimeout(groupRefreshTimer);
-    stopGroups();
+    document.removeEventListener("visibilitychange", refreshGroups);
     stopScheme();
     stop();
     root.replaceChildren();

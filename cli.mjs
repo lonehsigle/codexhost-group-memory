@@ -1,11 +1,26 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { check } from "./engine.mjs";
+import { check, isGroupEnvelope, isPrivateEnvelope } from "./engine.mjs";
+
+// The Host spawns this backend with its bundled Node and an environment allowlist that omits
+// CODEXHOST_CLI_PATH, so the runtime path is what identifies the CLI shipped with this Host.
+export function bundledCli(execPath) {
+  const runtime = dirname(execPath);
+  if (!/^node(?:\.exe)?$/iu.test(basename(execPath)) || basename(runtime) !== "runtime")
+    return undefined;
+  const payload = dirname(runtime);
+  const contents = dirname(payload);
+  return basename(payload) === "Resources" && basename(contents) === "Contents"
+    ? join(contents, "MacOS", "codexhost")
+    : join(payload, "bin", /\.exe$/iu.test(execPath) ? "codexhost.exe" : "codexhost");
+}
 
 function launcher() {
   const configured = process.env.CODEXHOST_CLI_PATH?.trim();
   if (configured && existsSync(configured)) return configured;
+  const bundled = bundledCli(process.execPath);
+  if (bundled && existsSync(bundled)) return bundled;
   const installed =
     process.platform === "darwin"
       ? [
@@ -73,9 +88,15 @@ export function threadId(raw) {
       check(!hostId || hostId === "local", "thread");
       body = body.slice(0, queryIndex);
     }
+    // CodexHost 0.56+ percent-encodes the opaque ID in generated links; bare IDs stay literal.
+    try {
+      body = decodeURIComponent(body);
+    } catch {
+      check(false, "thread");
+    }
   }
   check(
-    /^[\w][\w.:-]{0,255}$/u.test(body) &&
+    /^[^\s/?#\u0000-\u001f\u007f-][^\s/?#\u0000-\u001f\u007f]{0,255}$/u.test(body) &&
       !/^(?:web-remote:|remote-control:|remote:)/u.test(body),
     "thread",
   );
@@ -86,7 +107,11 @@ export async function readThread(dataDir, raw) {
   const id = threadId(raw);
   const result = await run(dataDir, ["thread", "read", id, "--view", "messages"]);
   check(result.threadId === id && Array.isArray(result.turns), "cli");
-  return result.turns.flatMap((turn) =>
+  // Group member Threads carry whispers inside the wake envelope, and the reply to one is private too.
+  const turns = result.turns.filter(
+    (turn) => !turn.messages.some(({ text }) => isGroupEnvelope(text) && isPrivateEnvelope(text)),
+  );
+  return turns.flatMap((turn) =>
     turn.messages.map(({ text, role }) => ({
       content: text,
       senderType: role,

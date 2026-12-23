@@ -76,7 +76,13 @@ export function createGroups(api, invoke) {
           !(Array.isArray(message.visibleToMemberIds) && message.visibleToMemberIds.length > 0) &&
           message.senderType !== "system",
       )
-      .map(({ seq, content, senderType }) => ({ seq, roomId, content, senderType }));
+      .map(({ seq, content, senderType, interactionAnswer }) => ({
+        seq,
+        roomId,
+        content,
+        senderType,
+        ...(interactionAnswer ? { interactionAnswer } : {}),
+      }));
     return invoke("review", { scope, messages, occurrences });
   }
 

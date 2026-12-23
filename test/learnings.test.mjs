@@ -297,7 +297,7 @@ test("the page previews pasted entries locally and never publishes on promotion"
     setAttribute(key, attribute) { this[key] = attribute; },
     focus() {},
   });
-  globalThis.document = { createElement };
+  globalThis.document = Object.assign(new EventTarget(), { createElement });
   const root = createElement("root");
   const stop = mount(root, {
     signal: new AbortController().signal, locale: "zh-CN", hostTarget: "desktop",

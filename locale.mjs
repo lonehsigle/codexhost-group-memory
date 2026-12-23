@@ -202,14 +202,14 @@ const copy = {
   ],
   review: ["提炼记忆", "Review chat"],
   localReview: [
-    "提取最近 50 条消息中公开的规则、决策、纠错、错误、经验和状态。仅在本机处理。",
-    "Look for labeled findings in the last 50 messages. Only public messages are processed, locally.",
+    "提取最近 50 条公开消息中的规则、决策、纠错、错误、经验和状态，以及你对成员提问的回答。仅在本机处理。",
+    "Look for labeled findings and your answers to member questions in the last 50 messages. Only public messages are processed, locally.",
   ],
   extract: ["提取候选", "Find candidates"],
   thread: ["请输入本机会话 ID 或链接。", "Enter a local thread ID or link."],
   threadHint: [
-    "通过本机 CLI 读取指定会话最近 10 轮的用户消息和最终回复，只保存你勾选的条目。",
-    "Use the local CLI to read user messages and final replies from the last 10 turns. Only checked entries are saved.",
+    "通过本机 CLI 读取指定会话最近 10 轮的用户消息和最终回复，只保存你勾选的条目。群成员会话会跳过群聊注入内容和私聊轮次。",
+    "Use the local CLI to read user messages and final replies from the last 10 turns. Only checked entries are saved. In group member threads, injected group context and private turns are skipped.",
   ],
   reflect: ["邀请成员复盘", "Ask a member to reflect"],
   leaderTag: ["领队", "Leader"],

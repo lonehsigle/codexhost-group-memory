@@ -39,7 +39,7 @@ async function setup(context) {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const copies = [];
   const requests = [];
-  globalThis.document = { createElement };
+  globalThis.document = Object.assign(new EventTarget(), { createElement });
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: { clipboard: { writeText: async (text) => copies.push(text) } },
