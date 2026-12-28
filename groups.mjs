@@ -42,24 +42,45 @@ export function createGroups(api, invoke) {
           !room.roomId.startsWith("remote:") &&
           /^[a-f0-9-]{36}$/iu.test(room.roomId),
       )
-      .map((room) => ({
-        roomId: room.roomId,
-        scope: `group:${room.roomId}`,
-        title: room.title,
-        lastSeq: room.lastSeq ?? 0,
-        members: (room.members ?? [])
-          .filter(
-            (member) =>
-              member.status === "active" &&
-              member.remote?.online !== false &&
-              (room.mode !== "workbench" || member.memberId === room.leaderMemberId),
-          )
-          .map((member) => ({
-            ...member,
-            isLeader: Boolean(room.leaderMemberId && member.memberId === room.leaderMemberId),
-          }))
-          .sort((left, right) => Number(right.isLeader) - Number(left.isLeader)),
-      }));
+      .map((room) => {
+        const leaderId =
+          typeof room.leaderMemberId === "string" && room.leaderMemberId.trim()
+            ? room.leaderMemberId.trim()
+            : null;
+        const activeMembers = (room.members ?? []).filter(
+          (member) =>
+            member.status === "active" &&
+            member.remote?.online !== false &&
+            (room.mode !== "workbench" || member.memberId === leaderId),
+        );
+        const lightweightMode = room.lightweightMode === true;
+        const lightweightActive = Boolean(
+          lightweightMode &&
+            leaderId &&
+            (room.members ?? []).some(
+              (member) => member.memberId === leaderId && member.status !== "removed",
+            ),
+        );
+        return {
+          roomId: room.roomId,
+          scope: `group:${room.roomId}`,
+          title: room.title,
+          lastSeq: room.lastSeq ?? 0,
+          leaderMemberId: leaderId,
+          lightweightMode,
+          lightweightActive,
+          members: activeMembers
+            .map((member) => {
+              const isLeader = Boolean(leaderId && member.memberId === leaderId);
+              return {
+                ...member,
+                isLeader,
+                routedOnly: lightweightActive && !isLeader,
+              };
+            })
+            .sort((left, right) => Number(right.isLeader) - Number(left.isLeader)),
+        };
+      });
   }
 
   async function review(room, occurrences = false) {
@@ -74,14 +95,18 @@ export function createGroups(api, invoke) {
           (message.channel ?? "public") === "public" &&
           message.private !== true &&
           !(Array.isArray(message.visibleToMemberIds) && message.visibleToMemberIds.length > 0) &&
-          message.senderType !== "system",
+          message.senderType !== "system" &&
+          !message.systemNotice,
       )
-      .map(({ seq, content, senderType, interactionAnswer }) => ({
+      .map(({ seq, content, senderType, interactionAnswer, schedule, recipientMemberIds, uiCardId }) => ({
         seq,
         roomId,
         content,
         senderType,
         ...(interactionAnswer ? { interactionAnswer } : {}),
+        ...(schedule ? { schedule } : {}),
+        ...(Array.isArray(recipientMemberIds) ? { recipientMemberIds } : {}),
+        ...(uiCardId ? { uiCardId } : {}),
       }));
     return invoke("review", { scope, messages, occurrences });
   }

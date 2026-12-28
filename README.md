@@ -4,6 +4,17 @@
 
 独立的 codexhost 插件（`group-memory`）。保留 PR #1766 的分类型记忆、反馈排序和衰减思路；使用 `page` 和 `backend`，不修改 Host 核心或 Harness。Desktop 与 Web 共用同一个 Host 的记忆库。
 
+## 1.6.0 更新
+
+1.6.0 适配 CodexHost v0.57 至 v0.65+（含 PR `#2901`/`#2902` 轻量协作模式与结构化群消息契约）。旧数据库无需迁移，不提高最低宿主版本。
+
+- **适配轻量协作模式（`lightweightMode` / `recipientMemberIds`）**：识别已开启轻量协作且存在有效领队的群聊，在左侧群聊列表标注「轻量 / Lightweight」，回到页面刷新群列表时同步感知模式变化；「邀请成员复盘」默认选中领队，为非领队成员标注「仅看定向消息」并提示轻量模式下仅领队掌握完整公开上下文。
+- **过滤结构化系统通知与定时触发提示**：在 `groups.mjs` 与 `engine.mjs` 中显式跳过 v0.60+ 结构化系统通知（`systemNotice`）以及定时任务自动触发的提示词消息（`senderType: "user"` 且带 `schedule`），防止把定时任务模板或系统故障通知误提炼进记忆库，同时正常保留定时任务执行后 Agent 的公开结论回复。
+
+### 1.6.0 Summary
+
+Version 1.6.0 adapts to CodexHost v0.57–v0.65+ (including Lightweight Mode from PRs #2901/#2902). Group rooms with active `lightweightMode` are labeled in the sidebar, refresh when toggled, and highlight leader-first reflection while marking non-leader seats as routed-messages-only. Extraction now skips structured `systemNotice` entries and scheduled prompt triggers (`senderType: "user"` with `schedule`) while preserving agent findings. Existing databases need no migration.
+
 ## 1.5.0 更新
 
 1.5.0 对照 CodexHost v0.49.0 至 v0.56.1 的扩展、群聊与 CLI 契约做适配。旧数据库无需迁移，也不提高最低宿主版本。

@@ -218,7 +218,8 @@ export function mount(root, api) {
       for (const entry of entries) {
         const type = entry.scope.split(":")[0];
         const prefix = type === "project" || type === "agent" ? `${text(type)} · ` : "";
-        const node = button(prefix + name(entry), () => open(entry.scope));
+        const suffix = entry.lightweightActive ? ` · ${text("lightweightTag")}` : "";
+        const node = button(prefix + name(entry) + suffix, () => open(entry.scope));
         node.title = node.textContent;
         if (entry.scope === selected) node.setAttribute("aria-current", "page");
         list.append(node);
@@ -823,12 +824,18 @@ export function mount(root, api) {
     if (!occurrences && room.members?.length) {
       const people = room.members.map((member) => [
         member.memberId,
-        `${member.displayName} (@${member.handle})${member.isLeader ? ` · ${text("leaderTag")}` : ""}`,
+        `${member.displayName} (@${member.handle})${
+          member.isLeader
+            ? ` · ${text("leaderTag")}`
+            : member.routedOnly
+              ? ` · ${text("routedOnlyTag")}`
+              : ""
+        }`,
       ]);
       const member = choice(people, people[0][0], text("reflect"));
+      main.append(heading(text("reflect")), hint(text("cost")));
+      if (room.lightweightActive) main.append(hint(text("lightweightReflectHint")));
       main.append(
-        heading(text("reflect")),
-        hint(text("cost")),
         member,
         row(
           action("send", async () => (await groups.reflect(room, member.value, chinese)) ?? "sent"),
@@ -1031,9 +1038,13 @@ export function mount(root, api) {
         if (busy || api.signal.aborted) return;
         const stale =
           connectionError ||
-          rooms.some(({ scope, title, roomId }) => {
+          rooms.some(({ scope, title, roomId, lightweightActive }) => {
             const known = libraries.get(scope);
-            return known?.title !== title || known.roomId !== roomId;
+            return (
+              known?.title !== title ||
+              known.roomId !== roomId ||
+              Boolean(known.lightweightActive) !== Boolean(lightweightActive)
+            );
           });
         connectionError = "";
         for (const room of rooms) libraries.set(room.scope, withKnownSeq(room));

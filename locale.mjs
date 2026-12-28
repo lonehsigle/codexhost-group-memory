@@ -213,6 +213,12 @@ const copy = {
   ],
   reflect: ["邀请成员复盘", "Ask a member to reflect"],
   leaderTag: ["领队", "Leader"],
+  lightweightTag: ["轻量", "Lightweight"],
+  routedOnlyTag: ["仅看定向消息", "Routed messages only"],
+  lightweightReflectHint: [
+    "该群已开启轻量协作模式：只有领队掌握全群公开对话，其他成员仅看到发给自己的消息，建议优先请领队复盘。",
+    "Lightweight mode is active in this group: only the leader sees all public discussion while other members only receive messages routed to them. Ask the leader to reflect first.",
+  ],
   cost: [
     "会向群聊发送一条公开请求，可能消耗模型额度。成员回复后，再点「提取候选」。",
     "This posts a public request and may use model credits. After the reply, choose Find candidates.",

@@ -100,6 +100,8 @@ export function extract(messages, items, occurrences = false) {
   };
   for (const message of [...messages].sort((left, right) => right.seq - left.seq)) {
     if (message.senderType !== "agent" && message.senderType !== "user") continue;
+    if (message.systemNotice) continue;
+    if (message.senderType === "user" && message.schedule) continue;
     if (
       (message.channel ?? "public") !== "public" ||
       message.private === true ||
