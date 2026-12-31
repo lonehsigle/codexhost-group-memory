@@ -72,13 +72,38 @@ export function createGroups(api, invoke) {
           members: activeMembers
             .map((member) => {
               const isLeader = Boolean(leaderId && member.memberId === leaderId);
+              const rawFailure =
+                member.replyFailure && typeof member.replyFailure === "object"
+                  ? member.replyFailure
+                  : null;
+              const replyFailureCount =
+                Number.isInteger(rawFailure?.count) && rawFailure.count > 0
+                  ? rawFailure.count
+                  : 0;
+              const replyFailureTriggerSeq =
+                replyFailureCount > 0 &&
+                Number.isInteger(rawFailure?.triggerSeq) &&
+                rawFailure.triggerSeq > 0
+                  ? rawFailure.triggerSeq
+                  : null;
               return {
                 ...member,
                 isLeader,
                 routedOnly: lightweightActive && !isLeader,
+                replyFailureCount,
+                replyFailureTriggerSeq,
               };
             })
-            .sort((left, right) => Number(right.isLeader) - Number(left.isLeader)),
+            .sort((left, right) => {
+              if (lightweightActive && left.isLeader !== right.isLeader) {
+                return Number(right.isLeader) - Number(left.isLeader);
+              }
+              const healthDiff =
+                Number((left.replyFailureCount ?? 0) > 0) -
+                Number((right.replyFailureCount ?? 0) > 0);
+              if (healthDiff !== 0) return healthDiff;
+              return Number(right.isLeader) - Number(left.isLeader);
+            }),
         };
       });
   }

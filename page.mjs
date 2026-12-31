@@ -822,16 +822,18 @@ export function mount(root, api) {
       ),
     );
     if (!occurrences && room.members?.length) {
-      const people = room.members.map((member) => [
-        member.memberId,
-        `${member.displayName} (@${member.handle})${
-          member.isLeader
-            ? ` · ${text("leaderTag")}`
-            : member.routedOnly
-              ? ` · ${text("routedOnlyTag")}`
-              : ""
-        }`,
-      ]);
+      const people = room.members.map((member) => {
+        const tags = [];
+        if (member.isLeader) tags.push(text("leaderTag"));
+        else if (member.routedOnly) tags.push(text("routedOnlyTag"));
+        if ((member.replyFailureCount ?? 0) > 0) {
+          tags.push(`${text("replyFailureTag")} ×${member.replyFailureCount}`);
+        }
+        return [
+          member.memberId,
+          `${member.displayName} (@${member.handle})${tags.length ? ` · ${tags.join(" · ")}` : ""}`,
+        ];
+      });
       const member = choice(people, people[0][0], text("reflect"));
       main.append(heading(text("reflect")), hint(text("cost")));
       if (room.lightweightActive) main.append(hint(text("lightweightReflectHint")));

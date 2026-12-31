@@ -1,10 +1,11 @@
 .ml-app {
-  --ml-tint: color-mix(in srgb, var(--cx-page-text) 5%, var(--cx-page-bg));
-  --ml-selected: color-mix(in srgb, var(--cx-page-accent) 12%, var(--cx-page-bg));
+  --ml-bg: var(--cx-page-bg, var(--codexhost-resolved-surface-bg, transparent));
+  --ml-tint: color-mix(in srgb, var(--cx-page-text) 5%, var(--ml-bg));
+  --ml-selected: color-mix(in srgb, var(--cx-page-accent) 12%, var(--ml-bg));
   --ml-muted: color-mix(in srgb, var(--cx-page-text-muted) 70%, var(--cx-page-text));
   container: memory / inline-size;
   color: var(--cx-page-text);
-  background: var(--cx-page-bg);
+  background: var(--ml-bg);
   font:
     14px/1.55 system-ui,
     sans-serif;
