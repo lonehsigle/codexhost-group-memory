@@ -5,12 +5,12 @@
     "en": "Memory Library",
     "zh-CN": "增强记忆库"
   },
-  "version": "1.7.0",
+  "version": "1.8.0",
   "author": "lonehsigle",
   "repository": "https://github.com/lonehsigle/codexhost-group-memory",
   "description": {
-    "en": "Ranked local memory library with secret guards, health lifecycle, version diffs and opt-in group publishing.",
-    "zh-CN": "支持相关性搜索、凭据防泄露、记忆健康体检、版本对比与按需群发布的本机记忆库，适配 CodexHost v0.70。"
+    "en": "Ranked local memory library with secret guards, health lifecycle, version diffs and opt-in group publishing, adapted for CodexHost v0.71+.",
+    "zh-CN": "支持相关性搜索、凭据防泄露、记忆健康体检、版本对比与按需群发布的本机记忆库，适配 CodexHost v0.71+ 角色摘要与远端会话隔离。"
   },
   "details": {
     "en": "A local, versioned memory library for CodexHost Desktop and Web.\n\n## Features\n\n- Global, project, agent and per-group libraries with up to 500 entries each. Cross-library search blends Unicode NFKC lexical relevance with memory salience and supports copying memories across libraries.\n- Six memory types with feedback and time decay. Feedback and pin/archive toggles preserve content age, while low-weight memories can be explicitly confirmed valid or batch-archived in one reversible snapshot.\n- Secret guard detects possible API keys, tokens, private keys and credential URLs in editors, pasted imports and group previews, with one-click explicit redaction and publish confirmation.\n- Learning inbox filters match summaries, pattern keys, sources and review notes within the selected library. Review labeled lines from public group messages, local threads or pasted Markdown notes on demand, plus your answers to group members' questions.\n- Filter any non-empty library by type, health status or keywords, and copy visible memories as Markdown.\n- Editing conflicts keep page-local drafts with explicit copy and discard-and-refresh actions.\n- Keep the last 50 local versions with structured diffs between snapshots. Restoring creates a new version.\n- Preview shared group memory before publishing. Only the plugin's marked section changes. Adapted for CodexHost v0.70+ Lightweight Mode (leader-first reflection hints), persisted member reply-failure warnings, Desktop custom surface background inheritance, and structured system/schedule message filtering.\n\n## Boundaries\n\nLearning evidence stays local and is excluded from cross-library search, memory exports and group previews. Data stays in this Host's extension data directory (SQLite WAL). Regular chats are never scanned or modified automatically. Nothing is sent to third-party memory services. Asking a member to reflect posts a public request and can use model credits. Thread review and Desktop group access use the local `codexhost` CLI.",

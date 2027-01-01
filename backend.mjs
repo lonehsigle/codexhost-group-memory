@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { groupCli, readThread, threadId } from "./cli.mjs";
+import { groupCli, readRolesSummaryNames, readThread, threadId } from "./cli.mjs";
 import { check, extract, normalize, project, rank } from "./engine.mjs";
 import { createLearnings } from "./learnings.mjs";
 import { matchesTerms, scoreSearchMatch, searchTerms } from "./query.mjs";
@@ -279,5 +279,6 @@ export function activate(ctx) {
     return project({ ...params, items: read(scope, version).items });
   });
   register("group", (params) => groupCli(ctx.dataDir, params));
+  register("rolesSummary", () => readRolesSummaryNames(ctx.dataDir));
   return () => database.close();
 }

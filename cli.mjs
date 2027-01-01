@@ -1,7 +1,41 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { check, isGroupEnvelope, isPrivateEnvelope } from "./engine.mjs";
+
+const ROLE_SUMMARY_LINE_RE =
+  /^-\s+\*\*([^*\n]+)\*\*\s+\(([a-z0-9][a-z0-9._-]{0,63})\)\s*\|\s*harness:\s*([^|\n]+)\|\s*status:\s*([^|\n]+)(?:\|\s*(.*))?$/iu;
+
+/**
+ * Parse CodexHost v0.71.0+ `<CODEXHOST_DATA_DIR>/cache/roles-summary.md` (PR #3661)
+ * into a compact `slug -> displayName` record for enriching member role labels.
+ */
+export function parseRolesSummaryNames(rawText) {
+  const out = {};
+  if (typeof rawText !== "string" || !rawText.trim()) return out;
+  for (const line of rawText.split(/\r?\n/u)) {
+    const match = ROLE_SUMMARY_LINE_RE.exec(line.trim());
+    if (!match) continue;
+    const name = match[1].trim();
+    const slug = match[2].trim().toLowerCase();
+    if (slug && name) out[slug] = name;
+  }
+  return out;
+}
+
+export function readRolesSummaryNames(dataDir) {
+  if (typeof dataDir !== "string" || basename(dirname(dataDir)) !== "host-extension-data") {
+    return {};
+  }
+  const summaryPath = join(dirname(dirname(dataDir)), "cache", "roles-summary.md");
+  try {
+    const text = readFileSync(summaryPath, "utf8");
+    if (Buffer.byteLength(text, "utf8") > 256 * 1024) return {};
+    return parseRolesSummaryNames(text);
+  } catch {
+    return {};
+  }
+}
 
 // The Host spawns this backend with its bundled Node and an environment allowlist that omits
 // CODEXHOST_CLI_PATH, so the runtime path is what identifies the CLI shipped with this Host.
@@ -16,28 +50,35 @@ export function bundledCli(execPath) {
     : join(payload, "bin", /\.exe$/iu.test(execPath) ? "codexhost.exe" : "codexhost");
 }
 
-function launcher() {
-  const configured = process.env.CODEXHOST_CLI_PATH?.trim();
-  if (configured && existsSync(configured)) return configured;
-  const bundled = bundledCli(process.execPath);
-  if (bundled && existsSync(bundled)) return bundled;
+export function resolveLauncherPath(env = process.env, execPath = process.execPath, exists = existsSync) {
+  // CodexHost ExtensionBackendProcess explicitly forwards CODEXHOST_LAUNCHER_EXECUTABLE
+  const launcherEnv = env?.CODEXHOST_LAUNCHER_EXECUTABLE?.trim();
+  if (launcherEnv && exists(launcherEnv)) return launcherEnv;
+  const configured = env?.CODEXHOST_CLI_PATH?.trim();
+  if (configured && exists(configured)) return configured;
+  const bundled = bundledCli(execPath);
+  if (bundled && exists(bundled)) return bundled;
   const installed =
     process.platform === "darwin"
       ? [
           "/Applications/codexhost.app/Contents/MacOS/codexhost",
-          ...(process.env.HOME
-            ? [join(process.env.HOME, "Applications/codexhost.app/Contents/MacOS/codexhost")]
+          ...(env?.HOME
+            ? [join(env.HOME, "Applications/codexhost.app/Contents/MacOS/codexhost")]
             : []),
         ]
-      : process.platform === "win32" && process.env.LOCALAPPDATA
-        ? [join(process.env.LOCALAPPDATA, "Programs", "codexhost", "bin", "codexhost.exe")]
+      : process.platform === "win32" && env?.LOCALAPPDATA
+        ? [join(env.LOCALAPPDATA, "Programs", "codexhost", "bin", "codexhost.exe")]
         : process.platform === "linux"
           ? [
               "/usr/local/bin/codexhost",
-              ...(process.env.HOME ? [join(process.env.HOME, ".local/bin/codexhost")] : []),
+              ...(env?.HOME ? [join(env.HOME, ".local/bin/codexhost")] : []),
             ]
           : [];
-  return installed.find((path) => existsSync(path)) ?? "codexhost";
+  return installed.find((path) => exists(path)) ?? "codexhost";
+}
+
+function launcher() {
+  return resolveLauncherPath(process.env, process.execPath, existsSync);
 }
 
 function run(dataDir, args, input = "") {
@@ -77,7 +118,17 @@ function run(dataDir, args, input = "") {
 
 export function threadId(raw) {
   check(typeof raw === "string", "thread");
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
+  // Support CodexHost Web / Desktop Shell session route links (`/?session=<encodedId>`)
+  if (/^(?:https?:\/\/[^/\s]+)?\/\?.*session=/iu.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed.startsWith("/") ? `http://localhost${trimmed}` : trimmed);
+      const sessionParam = parsed.searchParams.get("session");
+      if (sessionParam) trimmed = sessionParam.trim();
+    } catch {
+      check(false, "thread");
+    }
+  }
   const linked = /^(?:codex:\/\/threads\/|thread:\/\/)/u.test(trimmed);
   let body = linked ? trimmed.replace(/^(?:codex:\/\/threads\/|thread:\/\/)/u, "") : trimmed;
   if (linked) {
@@ -97,7 +148,7 @@ export function threadId(raw) {
   }
   check(
     /^[^\s/?#\u0000-\u001f\u007f-][^\s/?#\u0000-\u001f\u007f]{0,255}$/u.test(body) &&
-      !/^(?:web-remote:|remote-control:|remote:)/u.test(body),
+      !/^(?:web-remote:|remote-control:|remote:|peer:)/u.test(body),
     "thread",
   );
   return body;

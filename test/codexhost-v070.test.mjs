@@ -10,9 +10,9 @@ import { translate } from "../locale.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
-test("manifest.json v1.7.0 fits CodexHost v0.70.0 summary budget", async () => {
+test("manifest.json v1.8.0 fits CodexHost v0.71+ summary budget", async () => {
   const manifest = JSON.parse(await readFile(path.join(rootDir, "manifest.json"), "utf8"));
-  assert.equal(manifest.version, "1.7.0");
+  assert.equal(manifest.version, "1.8.0");
   assert.equal("permissions" in manifest, false);
   assert.ok(manifest.description["zh-CN"].length <= 160);
 });

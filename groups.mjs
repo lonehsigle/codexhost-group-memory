@@ -33,13 +33,20 @@ export function createGroups(api, invoke) {
   }
 
   async function list() {
-    const { rooms } = await request("list", {});
+    const [{ rooms }, roleNames] = await Promise.all([
+      request("list", {}),
+      Promise.resolve()
+        .then(() => invoke("rolesSummary", {}))
+        .catch(() => ({})),
+    ]);
+    const roleNameMap = roleNames && typeof roleNames === "object" ? roleNames : {};
     return rooms
       .filter(
         (room) =>
           !room.remote &&
           typeof room.roomId === "string" &&
           !room.roomId.startsWith("remote:") &&
+          !room.roomId.startsWith("peer:") &&
           /^[a-f0-9-]{36}$/iu.test(room.roomId),
       )
       .map((room) => {
@@ -51,6 +58,7 @@ export function createGroups(api, invoke) {
           (member) =>
             member.status === "active" &&
             member.remote?.online !== false &&
+            !(typeof member.threadId === "string" && member.threadId.startsWith("peer:")) &&
             (room.mode !== "workbench" || member.memberId === leaderId),
         );
         const lightweightMode = room.lightweightMode === true;
@@ -86,12 +94,28 @@ export function createGroups(api, invoke) {
                 rawFailure.triggerSeq > 0
                   ? rawFailure.triggerSeq
                   : null;
+              const roleSlug =
+                typeof member.roleSlug === "string" && member.roleSlug.trim()
+                  ? member.roleSlug.trim()
+                  : typeof member.roleSnapshot?.slug === "string" && member.roleSnapshot.slug.trim()
+                    ? member.roleSnapshot.slug.trim()
+                    : null;
+              const roleName =
+                typeof member.roleName === "string" && member.roleName.trim()
+                  ? member.roleName.trim()
+                  : typeof member.roleSnapshot?.name === "string" && member.roleSnapshot.name.trim()
+                    ? member.roleSnapshot.name.trim()
+                    : roleSlug && typeof roleNameMap[roleSlug.toLowerCase()] === "string"
+                      ? roleNameMap[roleSlug.toLowerCase()]
+                      : null;
               return {
                 ...member,
                 isLeader,
                 routedOnly: lightweightActive && !isLeader,
                 replyFailureCount,
                 replyFailureTriggerSeq,
+                ...(roleSlug ? { roleSlug } : {}),
+                ...(roleName ? { roleName } : {}),
               };
             })
             .sort((left, right) => {
